@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>أذكاريا: القرآن والأذكار والأذان على ويندوز</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="برنامج مجاني ومفتوح المصدر لويندوز: القرآن الكريم مع التفسير الميسر و19 تلاوة، والأذكار، ومواقيت الصلاة والأذان، ومسبحة. يعمل دون إنترنت، بلا حساب ولا إعلانات.">
+<link rel="canonical" href="https://akrmz.github.io/azkaria/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_AR">
+<meta property="og:site_name" content="أذكاريا">
+<meta property="og:title" content="أذكاريا: القرآن والأذكار والأذان على ويندوز">
+<meta property="og:description" content="مجاني ومفتوح المصدر، يعمل دون إنترنت، بلا حساب ولا إعلانات ولا موسيقى.">
+<meta property="og:url" content="https://akrmz.github.io/azkaria/">
+<meta property="og:image" content="https://akrmz.github.io/azkaria/site/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="أذكاريا، رفيق هادئ على سطح مكتبك">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="site/icon.png">
+<link rel="preload" href="site/Amiri-Bold.woff" as="font" type="font/woff" crossorigin>
+<style>
+@font-face{font-family:Amiri;font-weight:700;src:url(site/Amiri-Bold.woff);font-display:swap}
+@font-face{font-family:Plex;font-weight:400;src:url(site/IBMPlexSansArabic-Regular.woff);font-display:swap}
+@font-face{font-family:Plex;font-weight:600;src:url(site/IBMPlexSansArabic-SemiBold.woff);font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#fffcf5,#0e1424);--alt:light-dark(#f1e8d3,#0a0f1c);--ink:light-dark(#2b2418,#f1e9d8);--soft:light-dark(#6a5f4b,#a9b0c2);--green:light-dark(#0f6149,#4fb592);--on:light-dark(#fffbf0,#07211a);--line:light-dark(#e0d4b8,#2b3753);--rest:light-dark(#dccfb0,#35415f);--sky:light-dark(#b9612f,#2b2f6b);--sky2:light-dark(#723235,#0d1130)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.8 Plex,"Segoe UI",Tahoma,sans-serif;overflow-x:clip}
+h1,h2,h3,p,ul,dl,dd{margin:0}
+h1,h2{font-family:Amiri,"Traditional Arabic",serif;font-weight:700;text-wrap:balance}
+h1{font-size:clamp(60px,9vw,108px);line-height:1.15}
+h2{font-size:clamp(34px,4.4vw,52px);line-height:1.35;margin-bottom:12px}
+h3{font-size:19px;font-weight:600;line-height:1.6}
+a{color:var(--green);text-underline-offset:4px}
+img{display:block;max-width:100%;height:auto}
+:focus-visible{outline:3px solid var(--green);outline-offset:3px;border-radius:8px}
+.band{padding:clamp(56px,7vw,104px) max(5vw,20px)}
+.in{max-width:1200px;margin:auto}
+.alt{background:var(--alt)}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,72px);align-items:center}
+.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.lead{font-size:18px;color:var(--soft);max-width:36em}
+.win{border-radius:12px;box-shadow:0 0 0 1px var(--line),0 24px 60px -20px rgb(40 20 10/.45)}
+.pts{list-style:none;padding:0;margin-top:22px;display:grid;gap:14px}
+.pts li{padding-top:14px;border-top:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:8px 28px;border-radius:12px;background:var(--green);color:var(--on);font-weight:600;text-decoration:none}
+.btn:hover{filter:brightness(1.1)}
+/* The sky of the app: sunset by day, stars by night. */
+.hero{background:linear-gradient(100deg,var(--sky),var(--sky2));color:#fffaee;padding:14px max(5vw,20px) 0;overflow:hidden}
+.hero :focus-visible{outline-color:#fffaee}
+nav{display:flex;flex-wrap:wrap;gap:4px 26px;align-items:center;padding-bottom:14px;border-bottom:2px solid #e9bd63}
+nav a{color:inherit;text-decoration:none;padding:10px 0}
+nav a:hover{text-decoration:underline}
+nav a:first-child{margin-inline-end:auto}
+.top{display:grid;grid-template-columns:minmax(0,1fr) clamp(120px,20vw,230px);gap:24px;align-items:start}
+.top>div{padding:clamp(28px,5vw,64px) 0 clamp(36px,4vw,56px)}
+.top p{font-size:clamp(19px,2.2vw,25px);line-height:1.7;max-width:26em}
+.top .small{font-size:15px;margin-top:16px}
+.top img{width:100%;transform-origin:50% 0;animation:sway 7s ease-in-out infinite alternate}
+@keyframes sway{from{transform:rotate(-1.6deg)}to{transform:rotate(1.6deg)}}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.hero .btn{background:#fffaee;color:#5a2527}
+.hero .line{background:none;color:#fffaee;box-shadow:inset 0 0 0 1.5px #fffaee}
+.hero .win{margin:auto;border-radius:12px 12px 0 0;box-shadow:0 -10px 70px rgb(30 5 10/.4);width:100%;max-width:1040px;aspect-ratio:1600/900;object-fit:cover;object-position:top}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,2.5vw,32px);margin-top:clamp(28px,4vw,52px)}
+.pair p{margin-top:12px}
+.names{columns:3;column-gap:32px;list-style:none;padding:0;margin-top:20px}
+.names li{padding:5px 0;break-inside:avoid}
+.beads{border:0;background:none;color:inherit;font:inherit;cursor:pointer;display:block;width:min(100%,430px);margin:auto;padding:0;border-radius:50%;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.beads:focus-visible{border-radius:50%}
+.beads svg{display:block;width:100%;overflow:visible}
+.beads circle{transition:cx .28s,cy .28s,fill .28s}
+.beads text{text-anchor:middle;fill:var(--ink)}
+.say{font:700 38px/1.6 Amiri,serif;text-align:center}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin:36px 0 24px}
+.nums dt{color:var(--soft);line-height:1.6}
+.nums dd{font-size:clamp(34px,4.6vw,56px);font-weight:600;line-height:1.3;color:var(--green)}
+.nums div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.note{font-size:15px;color:var(--soft);max-width:52em}
+.green{background:#0f6149;color:#fffbf0}
+.green .lead,.green .note{color:#dcebdf}.green a:not(.btn){color:inherit}
+.green .btn{background:#fffbf0;color:#0f6149}.green :focus-visible{outline-color:#fffbf0}
+.get{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,5vw,72px);margin:32px 0}
+.get .btn{margin-top:16px}
+footer{padding:44px max(5vw,20px) 60px;font-size:15px;background:var(--alt)}
+footer .in{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 64px}
+@media(max-width:820px){.two,.flip{grid-template-columns:minmax(0,1fr)}.flip>:first-child{order:2}.nums{grid-template-columns:repeat(2,minmax(0,1fr))}.names{columns:2}nav a:nth-child(n+2):nth-child(-n+4){display:none}}
+@media(max-width:560px){.pair,.get,footer .in{grid-template-columns:minmax(0,1fr)}.top{grid-template-columns:minmax(0,1fr) 96px;gap:8px}.top>div{padding-bottom:30px}.go .btn{flex:1 1 100%}.hero .win{aspect-ratio:1/1;object-position:100% 0}.names{column-gap:16px;font-size:16px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="in">
+<nav aria-label="أقسام الصفحة"><a href="#top" aria-label="أذكاريا، أعلى الصفحة"><b>أذكاريا</b></a><a href="#quran">القرآن</a><a href="#tasbih">المسبحة</a><a href="#adhan">الأذان</a><a href="#get">التنزيل</a></nav>
+<div class="top" id="top"><div>
+<h1>أذكاريا</h1>
+<p>القرآن الكريم والأذكار ومواقيت الصلاة على سطح مكتبك، في برنامج هادئ يعمل دون إنترنت.</p>
+<div class="go"><a class="btn" data-get="Setup" href="https://github.com/akrmz/azkaria/releases/latest">نزّله لويندوز</a><a class="btn line" href="https://github.com/akrmz/azkaria">المصدر على GitHub</a></div>
+<p class="small">مجاني ومفتوح المصدر، لويندوز 10 و11، وحجم التنزيل 14 ميغابايت.</p>
+</div><img src="site/lantern.svg" alt="" width="220" height="380"></div>
+<picture><source srcset="site/night.webp" media="(prefers-color-scheme:dark)"><img class="win" src="site/home.webp" width="1600" height="1105" alt="الصفحة الرئيسية: الوقت الباقي على صلاة المغرب، ومواقيت اليوم، وأذكار الصباح والمساء، وآية اليوم، وورد القرآن" fetchpriority="high"></picture>
+</div></header>
+
+<main>
+<section class="band" id="quran"><div class="in">
+<div class="two"><div>
+<h2>المصحف كاملًا، ويفتح حيث توقفت</h2>
+<p class="lead">بصفحات مصحف المدينة، وفهرس بالسور والأجزاء، وعلامات، وورد يومي يحسب لك موعد الختمة.</p>
+<ul class="pts"><li><h3>استمع والآية مظللة</h3>الصفحة تتبع القارئ، ويمكنك تكرار الآية للحفظ.</li><li><h3>ابحث كما تتذكر</h3>بكلمات من الآية دون تشكيل، أو باسم السورة، أو برقم الصفحة.</li></ul>
+</div><img class="win" src="site/quran.webp" width="1600" height="1105" loading="lazy" alt="صفحة من سورة الكهف والآية المتلوة مظللة"></div>
+<div class="pair"><div><img class="win" src="site/tafsir.webp" width="1600" height="1105" loading="lazy" alt="سورة الرحمن وتحت كل آية تفسيرها"><p><b>التفسير الميسر</b> تحت كل آية، بضغطة واحدة.</p></div><div><img class="win" src="site/mulk.webp" width="1600" height="1105" loading="lazy" alt="سورة الملك في المظهر الليلي"><p><b>مظهر ليلي</b> مريح للعين، والخط يكبر ويصغر كما تريد.</p></div></div>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>19 تلاوة تختار منها</h2>
+<p class="lead">نزّل سورة واحدة أو المصحف كاملًا، ثم استمع دون إنترنت. لا يُنزَّل منها شيء حتى تطلبه.</p>
+<ul class="names"><li>محمود خليل الحصري</li><li>محمد صديق المنشاوي</li><li>عبد الباسط عبد الصمد</li><li>محمود علي البنا</li><li>مشاري راشد العفاسي</li><li>عبد الرحمن السديس</li><li>سعود الشريم</li><li>ماهر المعيقلي</li><li>سعد الغامدي</li><li>ياسر الدوسري</li><li>علي الحذيفي</li><li>محمد أيوب</li><li>أبو بكر الشاطري</li><li>هاني الرفاعي</li><li>ناصر القطامي</li><li>أحمد بن علي العجمي</li></ul>
+<p class="note" style="margin-top:18px">للحصري أيضًا المصحف المعلّم، وللمنشاوي وعبد الباسط المجوّد. التلاوات من موقع EveryAyah.com وحقوقها لأصحابها.</p>
+</div></section>
+
+<section class="band" id="tasbih"><div class="in two">
+<div><h2>مسبحة تتحرك حباتها</h2>
+<p class="lead">جرّبها هنا: اضغط الدائرة. في البرنامج تعدّ بمفتاح المسافة أيضًا، وتنتقل وحدها من سبحان الله إلى الحمد لله ثم الله أكبر.</p>
+<ul class="pts"><li>عدد وإجمالي لكل ذكر، ورسم لما سبّحته في آخر أسبوع.</li><li>أذكار الصباح والمساء والنوم وبعد الصلاة، وتحت كل حديث من رواه وحكمه.</li></ul></div>
+<div><p class="say" id="say" aria-live="polite">سُبْحَانَ اللهِ</p><button class="beads" id="beads" type="button" aria-label="سبّح"><svg viewBox="0 0 400 400" aria-hidden="true"><circle cx="200" cy="200" r="118" fill="light-dark(#dfebdd,#17362f)"/><g id="ring"></g><text x="200" y="214" font-size="72" font-weight="600" id="n">0</text><text x="200" y="252" font-size="20">من 33</text></svg></button></div>
+</div></section>
+
+<section class="band alt" id="adhan"><div class="in two flip">
+<img class="win" src="site/prayer.webp" width="1600" height="1105" loading="lazy" alt="مواقيت اليوم في القاهرة مع اتجاه القبلة">
+<div><h2>الأذان في وقته، حيثما كنت</h2>
+<p class="lead">اختر مدينتك وطريقة الحساب، وتُحسب المواقيت على جهازك.</p>
+<img src="site/adhan.webp" width="776" height="352" loading="lazy" alt="بطاقة حان وقت صلاة المغرب، وفيها كتم وتذكير بعد 5 دقائق وإغلاق" style="width:min(100%,388px);margin:22px 0">
+<ul class="pts"><li>ستة مؤذنين، وللفجر تسجيل خاص به، ويمكنك إضافة تسجيلك.</li><li>القبلة والتقويم الهجري وجدول الشهر، وحاسبة للزكاة، وسجل للقضاء.</li><li>لا موسيقى ولا رنات: لا صوت فيه إلا الأذان والتلاوة وما تضيفه أنت.</li></ul></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>خفيف على جهازك</h2>
+<p class="lead">يبقى بجانب الساعة ليذكّرك، ولا تشعر به.</p>
+<dl class="nums"><div><dt>من المعالج وهو بجانب الساعة</dt><dd>0%</dd></div><div><dt>من الذاكرة حين يبدأ مع ويندوز</dt><dd><bdi>17 MB</bdi></dd></div><div><dt>حجم التنزيل</dt><dd><bdi>14 MB</bdi></dd></div><div><dt>حسابات أو إعلانات</dt><dd>0</dd></div></dl>
+<p class="note">قيست على حاسوب واحد بويندوز 11، وقد تختلف قليلًا على جهازك. تستعمل النافذة وهي مفتوحة نحو 160 ميغابايت من الذاكرة، ونحو 45 بعد إغلاقها.</p>
+<div class="pair"><div><h3>لا يرسل شيئًا عنك</h3><p>لا يتصل بالإنترنت إلا لتنزيل تلاوة تطلبها، أو للبحث عن إصدار جديد. ويمكنك إيقاف التحديث التلقائي.</p></div><div><h3>يحدّث نفسه بهدوء</h3><p>ينزّل الجديد ويتحقق من سلامته، ثم يثبّته والنافذة مغلقة بعيدًا عن وقت الأذان. وبياناتك لا تُمس.</p></div></div>
+</div></section>
+
+<section class="band green" id="get"><div class="in">
+<h2>نزّل أذكاريا</h2>
+<p class="lead">لويندوز 10 أو 11 بنواة 64 بت، وبطاقة رسوم تدعم DirectX 12.</p>
+<div class="get"><div><h3>النسخة المثبَّتة</h3><p>الأنسب لأكثر الناس. تُثبَّت دون صلاحيات المدير، وتُزال من إعدادات ويندوز.</p><a class="btn" data-get="Setup" href="https://github.com/akrmz/azkaria/releases/latest">تنزيل المثبَّتة</a></div><div><h3>النسخة المحمولة</h3><p>فك ضغطها في أي مكان، ولو على ذاكرة USB، وبياناتك معها في المجلد نفسه.</p><a class="btn" data-get="Portable" href="https://github.com/akrmz/azkaria/releases/latest">تنزيل المحمولة</a></div></div>
+<p class="note">قد يعرض ويندوز رسالة زرقاء في أول مرة لأن البرنامج غير موقّع بشهادة تجارية: اختر «مزيد من المعلومات» ثم «تشغيل على أي حال». الكود كله منشور، ومع كل إصدار <a href="https://github.com/akrmz/azkaria/releases/latest">بصمات الملفات</a> لتتأكد من سلامتها.</p>
+</div></section>
+</main>
+
+<footer><div class="in">
+<div><p><b>المطوّر: Akram</b></p><p>الكود برخصة MIT <a href="https://github.com/akrmz/azkaria">على GitHub</a>. إن وجدت خطأ أو كان عندك اقتراح <a href="https://github.com/akrmz/azkaria/issues">فاكتب لنا</a>.</p></div>
+<div><p>النص القرآني من مشروع تنزيل، والتفسير الميسر لمجمع الملك فهد، والأذكار من «حصن المسلم». جُمعت أحكام الأحاديث من مواقع منشورة، ولم يراجعها بعد أحد من أهل العلم. <a href="https://github.com/akrmz/azkaria#readme">تفصيل المصادر</a></p></div>
+</div></footer>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg',N=33,ring=document.getElementById('ring'),dots=[];
+const says=['سُبْحَانَ اللهِ','الحَمْدُ للهِ','اللهُ أَكْبَرُ'];let n=0,p=0,wait=0;
+for(let i=0;i<N;i++){const c=document.createElementNS(NS,'circle');c.setAttribute('r',13);ring.append(c);dots.push(c)}
+// An opening at the top: each count draws one bead past it, from right to left.
+function draw(){dots.forEach((c,i)=>{const done=i<n,gap=.3,step=(2*Math.PI-2*gap)/N,a=done?-Math.PI/2-gap-step*(n-1-i)-step/2:-Math.PI/2+gap+step*(i-n)+step/2;c.setAttribute('cx',200+168*Math.cos(a));c.setAttribute('cy',200+168*Math.sin(a));c.style.cx=200+168*Math.cos(a)+'px';c.style.cy=200+168*Math.sin(a)+'px';c.style.fill=done?'var(--green)':'var(--rest)'});document.getElementById('n').textContent=n;document.getElementById('beads').setAttribute('aria-label','سبّح، العدد '+n+' من 33')}
+function next(){clearTimeout(wait);wait=0;p=(p+1)%3;n=0;document.getElementById('say').textContent=says[p]}
+document.getElementById('beads').addEventListener('click',()=>{if(n===N)next();n++;draw();if(n===N)wait=setTimeout(()=>{next();draw()},1200)});
+n=12;draw();
+// Straight to the newest files where GitHub answers; otherwise the links stay on the releases page.
+fetch('https://api.github.com/repos/akrmz/azkaria/releases/latest').then(r=>r.ok?r.json():null).then(r=>{for(const a of document.querySelectorAll('[data-get]')){const f=r&&r.assets.find(x=>x.name.startsWith('Azkaria-'+a.dataset.get));if(f&&f.browser_download_url.startsWith('https://github.com/akrmz/azkaria/releases/download/'))a.href=f.browser_download_url}}).catch(()=>{});
+}
+</script>
+</body>
+</html>

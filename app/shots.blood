@@ -5,7 +5,7 @@ namespace azkar.shots
 const DAY_NOON: i64 = 1789815600
 
 priv fn shot(name: str, move t: azkar.view.Top) needs { ui.WindowHost } {
-    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(.Scale1x)
+    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(if name.starts_with("site_") { .Retina2x } else { .Scale1x })
     defer r.close()
     azkar.view.fonts(mut r, "assets")
     r.set_idle_wait_ms(0)
@@ -271,6 +271,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
             t.a.update(.SettingsTab(1))
             shot("voices", move t)
         }
+        // Double-size pictures for the web page: `shots.exe site`.
+        if want.len() == 1 && want[0] == "site" { site() }
         // The pages of the Quran, from the same scenes the fit check uses, at the smallest window.
         for i in 0..85 {
             if !wanted(want, "scenes") && !wanted(want, "scene$i") { continue }
@@ -300,6 +302,47 @@ priv fn wanted(want: Vec<str>, name: str) -> bool {
 }
 
 /// Cairo with some progress made.
+/// A user with a city and some days of use behind them.
+priv fn settled(now: i64) -> azkar.view.Top {
+    let t = top(now)
+    t.a.s.welcomed = true
+    t.a.s.place_name = "القاهرة"
+    for d: i64 in 1i64..7i64 { t.a.bead_days.push((t.a.day - d, 60 + d * 37 % 5 * 33)) }
+    t
+}
+
+priv fn site() needs { ui.WindowHost, std.sys.Fs } {
+    let book: azkar.quran.Book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? "")
+    let noon: azkar.view.Top = settled(DAY_NOON)
+    let times: [i64; 6] = noon.a.today.at
+    for w in [("site_home", times[4] - 900), ("site_night", times[5] + 1500)] {
+        let t = settled(w.1)
+        t.a.s.theme = if w.0 == "site_night" { 2 } else { 1 }
+        t.a.update(.Companion)
+        shot(w.0, move t)
+    }
+    let t = settled(DAY_NOON); t.a.update(.Go(.Tasbih)); shot("site_tasbih", move t)
+    let t = settled(DAY_NOON); t.a.update(.OpenCat(0)); t.a.update(.Step(5)); t.a.update(.Count); shot("site_azkar", move t)
+    let t = settled(DAY_NOON); t.a.update(.Go(.Prayer)); shot("site_prayer", move t)
+    let u = top(DAY_NOON); u.a.toast = .Adhan { prayer: 3, at: u.a.today.at[4], late: false }; u.a.engine.audio = .Playing(1); u.a.main_open = false; shot("site_adhan", move u)
+    for k in 0..4 {
+        let t = settled(DAY_NOON)
+        t.a.book = book.clone()
+        t.a.have = [false; 114].to_vec()
+        for i in 0..114 { if i > 76 || i == 17 || i == 35 || i < 2 { t.a.have[i] = true } }
+        if k == 0 { t.a.update(.Go(.Quran)); t.a.update(.QuranTab(4)); t.a.s.reciter = 1; shot("site_reciters", move t); continue }
+        let at: (u64, u64) = if k == 1 { (18, 10) } else if k == 2 { (55, 13) } else { (67, 3) }
+        let ix: u64 = azkar.quran.verse(at.0, at.1) ?? 0
+        t.a.update(.Verse(ix))
+        t.a.verse = .None
+        t.a.s.reciter = 1
+        if k == 2 { t.a.s.tafsir = true }
+        if k == 3 { t.a.s.theme = 2 }
+        t.a.player.start(ix); t.a.player.sounding = true
+        shot(if k == 1 { "site_quran" } else if k == 2 { "site_tafsir" } else { "site_mulk" }, move t)
+    }
+}
+
 priv fn top(now: i64) -> azkar.view.Top {
     let s: azkar.core.Settings = azkar.core.Settings {}.clean()
     let a: azkar.app.App = azkar.app.App.start(move s, azkar.engine.Fired {}, azkar.store.builtin(), now, 10800)
