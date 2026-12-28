@@ -1,0 +1,298 @@
+/// What the user has done and added. The app works from memory and hands over small batches of
+/// changes; the database is opened for each batch, so there is nothing to lose when Windows shuts down.
+namespace azkar.store
+
+/// Raised when a batch could not be saved. Nothing of it was written, so it can be sent again.
+pub struct Failed { why: str }
+
+pub struct Item { id: i64, cat: u8, repeat: u32, text: str, source: str, virtue: str, fav: bool = false }
+pub struct Preset { id: i64, text: str, target: i64, today: i64 = 0, total: i64 = 0 }
+
+@derive(Copy) pub struct Mark { zikr: i64, done: u32 }
+
+pub enum Change {
+    Progress { day: i64, zikr: i64, done: u32 }
+    /// A category finished on this day.
+    Finished { day: i64, cat: u8 }
+    Fav { zikr: i64, on: bool }
+    /// Adds or rewrites an item of the user's own (ids from `OWN_IDS` up).
+    Own(Item)
+    RemoveOwn { zikr: i64 }
+    PresetSet(Preset)
+    PresetRemove { id: i64 }
+    Beads { day: i64, preset: i64, today: i64, total: i64 }
+    Qadaa { kind: u8, left: i64 }
+    Wird { day: i64, pages: i64 }
+    Khatmah(azkar.tools.Khatmah)
+}
+
+/// Everything the app keeps in memory, as of `day`.
+pub struct Snapshot {
+    items: Vec<Item> = []
+    marks: Vec<Mark> = []
+    /// (day, category) for the last months, newest first.
+    finished: Vec<(i64, u8)> = []
+    presets: Vec<Preset> = []
+    /// (day, count of all beads) for the last week.
+    bead_days: Vec<(i64, i64)> = []
+    qadaa: [i64; 6] = [0, 0, 0, 0, 0, 0]
+    khatmah: azkar.tools.Khatmah = azkar.tools.Khatmah {}
+    /// (day, pages) for the last months.
+    wird: Vec<(i64, i64)> = []
+    /// The database was damaged; it was set aside and a new one started.
+    repaired: bool = false
+}
+
+pub service Storage {
+    fn load(day: i64) -> Snapshot fails { Failed }
+    /// All of the batch or none of it.
+    fn save(batch: [Change]) fails { Failed }
+    /// A small text file, `.None` when there is none. Never a half-written one.
+    fn read_note(name: str) -> Option<str>
+    fn write_note(name: str, text: str) fails { Failed }
+    /// The sound files in one of the user's folders: `adhan`, or `zikr` where each is named by its zikr.
+    fn sounds(folder: str) -> Vec<str>
+    /// Copies a sound into that folder and answers its name there: its own, or `name` with its ending.
+    fn import_sound(path: str, folder: str, name: str) -> Option<str>
+    /// Deletes what was downloaded to one of the recitation folders, or to `update`.
+    fn drop(folder: str) -> bool
+    /// A file anywhere the user chose, for backups.
+    fn read_file(path: str) -> Option<str>
+    fn write_file(path: str, text: str) -> bool
+}
+
+/// `std.path` splits on `/` only, while Windows hands out paths with `\`. Every path from Windows
+/// goes through here first.
+pub fn slashes(path: str) -> str { path.replace("\\", "/") }
+
+pub fn is_sound(name: str) -> bool {
+    let n: str = name.lower()
+    n.ends_with(".mp3") || n.ends_with(".wav")
+}
+
+pub const OWN_IDS: i64 = 100000
+/// Raise when the bundled texts change, to refresh them in existing databases.
+const CONTENT: i64 = 5
+
+const SCHEMA: [str; 9] = [
+    "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS zikr(id INTEGER PRIMARY KEY, cat INTEGER NOT NULL, repeat INTEGER NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL, virtue TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS fav(zikr INTEGER PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS progress(day INTEGER NOT NULL, zikr INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(day, zikr))",
+    "CREATE TABLE IF NOT EXISTS finished(day INTEGER NOT NULL, cat INTEGER NOT NULL, PRIMARY KEY(day, cat))",
+    "CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, body TEXT NOT NULL, target INTEGER NOT NULL, total INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS beads(day INTEGER NOT NULL, preset INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, preset))",
+    "CREATE TABLE IF NOT EXISTS qadaa(kind INTEGER PRIMARY KEY, n INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS wird(day INTEGER PRIMARY KEY, pages INTEGER NOT NULL)",
+]
+
+const PRESETS: [(str, i64); 8] = [
+    ("سُبْحَانَ اللَّهِ", 33), ("الْحَمْدُ لِلَّهِ", 33), ("اللَّهُ أَكْبَرُ", 33), ("أَسْتَغْفِرُ اللَّهَ", 100),
+    ("لَا إِلَهَ إِلَّا اللَّهُ", 100), ("سُبْحَانَ اللَّهِ وَبِحَمْدِهِ", 100),
+    ("اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ", 100), ("لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ", 100),
+]
+
+priv fn int(v: i64) -> bsqlite.OwnedVal { .Int(v) }
+priv fn txt(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+
+priv fn run(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(sql, params)?
+}
+
+priv fn seed(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for sql in SCHEMA { db.exec(sql)? }
+    let v: bsqlite.RowSet = db.query("SELECT v FROM meta WHERE k = 'content'")?
+    let have: i64 = num(v, 0, 0)
+    if have == CONTENT { return }
+    run(mut db, "DELETE FROM zikr WHERE id < ?", [int(OWN_IDS)])?
+    for z in azkar.content.ZIKR {
+        run(mut db, "INSERT INTO zikr(id, cat, repeat, body, source, virtue) VALUES(?, ?, ?, ?, ?, ?)", [int(z.id.to_i64()), int(z.cat.to_i64()), int(z.repeat.to_i64()), txt(z.text), txt(z.source), txt(z.virtue)])?
+    }
+    if have == 0 {
+        for i in 0..PRESETS.len() {
+            run(mut db, "INSERT INTO preset(id, body, target, total) VALUES(?, ?, ?, 0)", [int(i.to_i64() + 1), txt(PRESETS[i].0), int(PRESETS[i].1)])?
+        }
+    }
+    run(mut db, "INSERT INTO meta(k, v) VALUES('content', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [int(CONTENT)])?
+}
+
+priv fn num(r: bsqlite.RowSet, row: u64, col: u64) -> i64 {
+    let .Some(c) = r.cell(row, col) else { return 0 }
+    c.as_i64() ?? 0
+}
+
+priv fn text(r: bsqlite.RowSet, row: u64, col: u64) -> str {
+    let .Some(c) = r.cell(row, col) else { return "" }
+    c.as_str() ?? ""
+}
+
+priv fn meta(mut db: bsqlite.Database, key: str, other: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let r: bsqlite.RowSet = db.query_params("SELECT v FROM meta WHERE k = ?", [txt(key)])?
+    if r.len() == 0 { other } else { num(r, 0, 0) }
+}
+
+priv fn set_meta(mut db: bsqlite.Database, key: str, v: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    run(mut db, "INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [txt(key), int(v)])?
+}
+
+priv fn read_all(mut db: bsqlite.Database, day: i64) -> Snapshot needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out: Snapshot = Snapshot {}
+    let favs: bsqlite.RowSet = db.query("SELECT zikr FROM fav")?
+    let liked: Set<i64> = Set.new()
+    for i in 0..favs.len() { liked.insert(num(favs, i, 0)) }
+    let z: bsqlite.RowSet = db.query("SELECT id, cat, repeat, body, source, virtue FROM zikr ORDER BY id")?
+    for i in 0..z.len() {
+        let id: i64 = num(z, i, 0)
+        let repeat: i64 = num(z, i, 2)
+        out.items.push(Item { id, cat: num(z, i, 1).to_u8(), repeat: if repeat < 1 { 1 } else { repeat.to_u32() }, text: text(z, i, 3), source: text(z, i, 4), virtue: text(z, i, 5), fav: liked.contains(id) })
+    }
+    let m: bsqlite.RowSet = db.query_params("SELECT zikr, done FROM progress WHERE day = ?", [int(day)])?
+    for i in 0..m.len() { out.marks.push(Mark { zikr: num(m, i, 0), done: num(m, i, 1).to_u32() }) }
+    let f: bsqlite.RowSet = db.query_params("SELECT day, cat FROM finished WHERE day > ? ORDER BY day DESC", [int(day - 400)])?
+    for i in 0..f.len() { out.finished.push((num(f, i, 0), num(f, i, 1).to_u8())) }
+    let p: bsqlite.RowSet = db.query("SELECT id, body, target, total FROM preset ORDER BY id")?
+    let b: bsqlite.RowSet = db.query_params("SELECT preset, n FROM beads WHERE day = ?", [int(day)])?
+    for i in 0..p.len() {
+        let id: i64 = num(p, i, 0)
+        let today: i64 = 0
+        for k in 0..b.len() { if num(b, k, 0) == id { today = num(b, k, 1) } }
+        out.presets.push(Preset { id, text: text(p, i, 1), target: num(p, i, 2), today, total: num(p, i, 3) })
+    }
+    let bd: bsqlite.RowSet = db.query_params("SELECT day, SUM(n) FROM beads WHERE day > ? AND day <= ? GROUP BY day ORDER BY day", [int(day - 7), int(day)])?
+    for i in 0..bd.len() { out.bead_days.push((num(bd, i, 0), num(bd, i, 1))) }
+    let q: bsqlite.RowSet = db.query("SELECT kind, n FROM qadaa")?
+    for i in 0..q.len() {
+        let k: i64 = num(q, i, 0)
+        if k >= 0 && k < 6 { out.qadaa[k.to_u64()] = num(q, i, 1) }
+    }
+    let w: bsqlite.RowSet = db.query_params("SELECT day, pages FROM wird WHERE day > ? ORDER BY day DESC", [int(day - 400)])?
+    for i in 0..w.len() { out.wird.push((num(w, i, 0), num(w, i, 1))) }
+    out.khatmah = azkar.tools.Khatmah { start_day: meta(mut db, "khatmah_start", day)?, days: meta(mut db, "khatmah_days", 30)?, page: meta(mut db, "khatmah_page", 0)?, done_count: meta(mut db, "khatmah_done", 0)? }
+    if out.khatmah.days < 1 { out.khatmah.days = 30 }
+    out
+}
+
+priv fn write_one(mut db: bsqlite.Database, c: Change) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match c {
+        .Progress { day, zikr, done } => { run(mut db, "INSERT INTO progress(day, zikr, done) VALUES(?, ?, ?) ON CONFLICT(day, zikr) DO UPDATE SET done = excluded.done", [int(day), int(zikr), int(done.to_i64())])? },
+        .Finished { day, cat } => { run(mut db, "INSERT INTO finished(day, cat) VALUES(?, ?) ON CONFLICT(day, cat) DO NOTHING", [int(day), int(cat.to_i64())])? },
+        .Fav { zikr, on } => {
+            run(mut db, "DELETE FROM fav WHERE zikr = ?", [int(zikr)])?
+            if on { run(mut db, "INSERT INTO fav(zikr) VALUES(?)", [int(zikr)])? }
+        },
+        .Own(z) => {
+            run(mut db, "DELETE FROM zikr WHERE id = ?", [int(z.id)])?
+            run(mut db, "INSERT INTO zikr(id, cat, repeat, body, source, virtue) VALUES(?, ?, ?, ?, ?, ?)", [int(z.id), int(z.cat.to_i64()), int(z.repeat.to_i64()), txt(z.text), txt(z.source), txt(z.virtue)])?
+        },
+        .RemoveOwn(zikr) => {
+            if zikr >= OWN_IDS { run(mut db, "DELETE FROM zikr WHERE id = ?", [int(zikr)])? }
+            run(mut db, "DELETE FROM fav WHERE zikr = ?", [int(zikr)])?
+        },
+        .PresetSet(p) => { run(mut db, "INSERT INTO preset(id, body, target, total) VALUES(?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body, target = excluded.target, total = excluded.total", [int(p.id), txt(p.text), int(p.target), int(p.total)])? },
+        .PresetRemove(id) => {
+            run(mut db, "DELETE FROM preset WHERE id = ?", [int(id)])?
+            run(mut db, "DELETE FROM beads WHERE preset = ?", [int(id)])?
+        },
+        .Beads { day, preset, today, total } => {
+            run(mut db, "INSERT INTO beads(day, preset, n) VALUES(?, ?, ?) ON CONFLICT(day, preset) DO UPDATE SET n = excluded.n", [int(day), int(preset), int(today)])?
+            run(mut db, "UPDATE preset SET total = ? WHERE id = ?", [int(total), int(preset)])?
+        },
+        .Qadaa { kind, left } => { run(mut db, "INSERT INTO qadaa(kind, n) VALUES(?, ?) ON CONFLICT(kind) DO UPDATE SET n = excluded.n", [int(kind.to_i64()), int(left)])? },
+        .Wird { day, pages } => { run(mut db, "INSERT INTO wird(day, pages) VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET pages = excluded.pages", [int(day), int(pages)])? },
+        .Khatmah(k) => {
+            set_meta(mut db, "khatmah_start", k.start_day)?
+            set_meta(mut db, "khatmah_days", k.days)?
+            set_meta(mut db, "khatmah_page", k.page)?
+            set_meta(mut db, "khatmah_done", k.done_count)?
+        },
+    }
+}
+
+priv fn load_from(path: str, day: i64) -> Snapshot needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    db.transaction { mut d => seed(mut d)? }?
+    read_all(mut db, day)?
+}
+
+priv fn save_to(path: str, batch: [Change]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    db.transaction { mut d => for c in batch { write_one(mut d, c)? } }?
+}
+
+/// The bundled catalogue alone, for when no database can be opened at all.
+pub fn builtin() -> Snapshot {
+    let out: Snapshot = Snapshot {}
+    for z in azkar.content.ZIKR { out.items.push(Item { id: z.id.to_i64(), cat: z.cat, repeat: z.repeat, text: z.text.clone(), source: z.source.clone(), virtue: z.virtue.clone() }) }
+    for i in 0..PRESETS.len() { out.presets.push(Preset { id: i.to_i64() + 1, text: PRESETS[i].0.clone(), target: PRESETS[i].1 }) }
+    out
+}
+
+pub layer Storage.Disk(move dir: str): Storage needs { std.sys.Fs } {
+    fn load(day: i64) -> Snapshot fails { Failed } {
+        let path: str = std.path.join(dir, "azkar.db")
+        std.sys.Fs.make_dir_all(dir) ?? ()
+        try { load_from(path, day)? } catch {
+            e => {
+                let broken: bool = e is .Corrupt | .InvalidHeader | .Truncated | .Unsupported
+                if !broken { fail Failed { why: bsqlite.error_text(e) } }
+                // Set the damaged file aside, never delete it, and start a new one.
+                std.sys.Fs.rename(path, "$path.damaged") ?? ()
+                std.sys.Fs.remove("$path-wal") ?? ()
+                std.sys.Fs.remove("$path-shm") ?? ()
+                std.sys.Fs.remove("$path-journal") ?? ()
+                try { Snapshot { repaired: true, ..load_from(path, day)? } } catch { again => fail Failed { why: bsqlite.error_text(again) } }
+            },
+        }
+    }
+    fn save(batch: [Change]) fails { Failed } {
+        if batch.len() == 0 { return }
+        try { save_to(std.path.join(dir, "azkar.db"), batch)? } catch { e => fail Failed { why: bsqlite.error_text(e) } }
+    }
+    fn read_note(name: str) -> Option<str> {
+        try { Option.Some(std.sys.Fs.read_text(std.path.join(dir, name))?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    }
+    fn write_note(name: str, text: str) fails { Failed } {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write_atomic(std.path.join(dir, name), std.bytes.of_str(text))?
+        } catch { std.sys.IoError { .. } => fail Failed { why: "تعذرت الكتابة على القرص" } }
+    }
+    fn sounds(folder: str) -> Vec<str> {
+        let out: Vec<str> = []
+        let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(dir, folder)) ?? []
+        for e in found { if is_sound(e.name) { out.push(e.name.clone()) } }
+        out.sort()
+        out
+    }
+    fn import_sound(path: str, folder: str, name: str) -> Option<str> {
+        let path: str = slashes(path)
+        let own: str = (std.path.file_name(path) ?? "")
+        if !is_sound(own) || own.contains("\"") { return .None }
+        let name: str = if name.len() == 0 { own } else if own.lower().ends_with(".mp3") { "$name.mp3" } else { "$name.wav" }
+        let folder: str = std.path.join(dir, folder)
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            let to: str = std.path.join(folder, name)
+            if to != path { let _ = std.sys.Fs.copy_file(path, to)? }
+            Option.Some(name)
+        } catch { std.sys.IoError { .. } => .None }
+    }
+    fn drop(folder: str) -> bool {
+        let update: bool = folder == "update"
+        if !update && (!folder.starts_with("recitations/") || folder.contains("..")) { return false }
+        let ok: bool = true
+        let at: str = std.path.join(dir, folder)
+        for e in std.sys.Fs.list(at) ?? [] {
+            if is_sound(e.name) || update { try { std.sys.Fs.remove(std.path.join(at, e.name))? } catch { std.sys.IoError { .. } => { ok = false } } }
+        }
+        ok
+    }
+    fn read_file(path: str) -> Option<str> {
+        try { Option.Some(std.sys.Fs.read_text(slashes(path))?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+    }
+    fn write_file(path: str, text: str) -> bool {
+        try { std.sys.Fs.write_atomic(slashes(path), std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+    }
+}

@@ -1,0 +1,257 @@
+/// The settings, in five tabs.
+namespace azkar.view
+
+fn knob(k: azkar.app.Knob, to: i64) -> azkar.app.Msg { .Set { knob: k, to } }
+
+fn flag(mut v: ui.View<Ev>, l: Look, title: str, about: str, on: bool, k: azkar.app.Knob) {
+    setting(mut v, l, title, title, about) { mut v => switch(mut v, l, "s", on, knob(k, if on { 0 } else { 1 })) }
+}
+
+fn pick(mut v: ui.View<Ev>, l: Look, title: str, about: str, labels: [str], values: [i64], now: i64, k: azkar.app.Knob) {
+    setting(mut v, l, title, title, about) { mut v =>
+        let chosen: u64 = 99
+        for i in 0..values.len() { if values[i] == now { chosen = i } }
+        choices(mut v, l, "c", labels, chosen) { i => knob(k, values[i]) }
+    }
+}
+
+fn minutes(x: i64) -> str { if x == 0 { "دون انتظار" } else { "${n(x)} د" } }
+
+fn settings(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    choices(mut v, l, "tabs", ["الموقع والحساب", "الأذان", "التذكيرات", "المظهر", "البرنامج"], a.settings_tab) { i => azkar.app.Msg.SettingsTab(i) }
+    match a.settings_tab {
+        0 => place_tab(a, l, mut v),
+        1 => adhan_tab(a, l, mut v),
+        2 => remind_tab(a, l, mut v),
+        3 => look_tab(a, l, mut v),
+        _ => app_tab(a, l, mut v),
+    }
+}
+
+fn place_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("place", ui.Box { gap: 10.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "المدينة: ${a.s.place_name}")
+        field(mut v, l, a, azkar.app.F_CITY, "ابحث عن مدينتك", .Fill, false)
+        let q: str = a.fields[azkar.app.F_CITY].trim()
+        if q.len() > 0 {
+            let found: u64 = 0
+            for i in 0..azkar.content.CITIES.len() {
+                if found >= 8 { break }
+                if !azkar.ar.matches(azkar.content.CITIES[i].name, q) && !azkar.ar.matches(azkar.content.CITIES[i].country, q) { continue }
+                found += 1
+                v.col_ix(i, ui.Box {}) { mut v => button(mut v, l, "b", "${azkar.content.CITIES[i].name}، ${azkar.content.CITIES[i].country}", .Plain, .City(i), .Fill) }
+            }
+            if found == 0 { txt(mut v, "none", "المدينة غير موجودة. اكتب إحداثياتها في الأسفل.", 13.5, UI, l.soft) }
+        }
+        v.row("coords", ui.Box { gap: 12.0, align: .End }) { mut v =>
+            field(mut v, l, a, azkar.app.F_LAT, "خط العرض")
+            field(mut v, l, a, azkar.app.F_LON, "خط الطول")
+            button(mut v, l, "use", "استخدام الإحداثيات", .Plain, .UseCoords)
+        }
+        flag(mut v, l, "عرض الأوقات بتوقيت المدينة", "أوقفه لتظهر بتوقيت جهازك. الإحداثيات المكتوبة يدويًا تتبع توقيت الجهاز دائمًا", a.s.city_time, .CityTime)
+    }
+    v.col("calc", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "طريقة الحساب")
+        for i in 0..azkar.prayer.METHODS.len() {
+            let on: bool = a.s.method == i
+            v.row_ix(i, ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.card }), hover_bg: .Some(l.raised), radius: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+                line(mut v, "t", azkar.prayer.METHODS[i].name, 14.5, if on { BOLD } else { UI }, l.ink)
+                v.on_click(.Do(knob(.Method, i.to_i64())))
+            }
+        }
+        pick(mut v, l, "وقت العصر", "", ["الجمهور", "الحنفي"], [0, 1], if a.s.hanafi { 1 } else { 0 }, .Hanafi)
+        adjust_row(a, l, mut v)
+    }
+    v.col("fix", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "تعديل المواقيت بالدقائق")
+        for i in 0..6 {
+            setting(mut v, l, azkar.prayer.NAMES[i], azkar.prayer.NAMES[i], "") { mut v =>
+                stepper(mut v, l, "s", "${signed(a.s.offsets[i])} د", knob(.Offset(i), a.s.offsets[i] - 1), knob(.Offset(i), a.s.offsets[i] + 1), 70.0)
+            }
+        }
+    }
+}
+
+/// A muezzin to choose, with a button to hear them. `hear` is what `TestSound` plays.
+fn voice(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, ix: u64, name: str, about: str, on: bool, choose: azkar.app.Msg, hear: u64) {
+    v.row_ix(ix, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.row("pick", ui.Box { gap: 12.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.card }), hover_bg: .Some(if on { l.tint } else { l.raised }), radius: 10.0, pad: ui.Insets.xy(12.0, 7.0) }) }) { mut v =>
+            let ring_ink: ui.Color = if on { l.green } else { l.soft }
+            v.canvas("dot", ui.Size { w: 20.0, h: 20.0 }) { mut c, _t =>
+                c.arc(pt(10.0, 10.0), 8.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.8, ink: ring_ink })
+                if on { disc(mut c, 10.0, 10.0, 4.6, ring_ink) }
+            }
+            v.col("w", ui.Box {}) { mut v =>
+                txt(mut v, "t", name, 14.5, if on { BOLD } else { UI }, l.ink)
+                txt(mut v, "a", about, 13.0, UI, l.soft)
+            }
+            v.on_click(.Do(choose))
+        }
+        if hear != azkar.app.NO_SOUND {
+            let now: bool = a.hearing == hear
+            button(mut v, l, "hear", if now { "إيقاف" } else { "استماع" }, if now { .Chosen } else { .Plain }, .TestSound(hear), .Fixed(92.0))
+        }
+    }
+}
+
+fn adhan_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("modes", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "عند دخول الوقت")
+        for i in 0..5 {
+            setting(mut v, l, azkar.app.PRAYER_NAMES[i], azkar.app.PRAYER_NAMES[i], "") { mut v =>
+                choices(mut v, l, "c", ["أذان كامل", "تكبير قصير", "بلا صوت"], a.s.adhan[i]) { m => knob(.AdhanMode(i), m.to_i64()) }
+            }
+        }
+        flag(mut v, l, "كتم كل الأصوات", "تبقى البطاقة تظهر عند الأذان", a.s.muted, .Muted)
+    }
+    v.col("sound", ui.Box { gap: 4.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "صوت المؤذن")
+        txt(mut v, "why", "اضغط الاسم لاختياره. كل التسجيلات أصوات مؤذنين حرة الاستخدام، بلا موسيقى ولا أجراس.", 13.0, UI, l.soft)
+        for t in 0..azkar.app.VOICES.len() { voice(a, l, mut v, t, azkar.app.VOICES[t].name, azkar.app.VOICES[t].about, a.s.voice.len() == 0 && a.s.muezzin == t, knob(.Muezzin, t.to_i64()), t) }
+        for i in 0..a.voices.len() {
+            let on: bool = a.s.voice == a.voices[i]
+            voice(a, l, mut v, 100 + i, a.voices[i], "ملف أضفته", on, .Voice(i), if on { azkar.app.OWN_VOICE } else { azkar.app.NO_SOUND })
+        }
+        button(mut v, l, "pick", "إضافة مؤذن من ملف mp3 أو wav", .Plain, .PickSound)
+    }
+    v.col("dawn", ui.Box { gap: 4.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "أذان الفجر")
+        let own: bool = a.s.fajr.len() > 0
+        voice(a, l, mut v, 0, "أذان فجر بصوت فؤاد عدن", "تسجيل خاص بالفجر", !own && !a.s.fajr_same, knob(.FajrSame, 0), azkar.app.OUR_FAJR)
+        voice(a, l, mut v, 1, "مثل بقية الصلوات", "الصوت المختار أعلاه", !own && a.s.fajr_same, knob(.FajrSame, 1), azkar.app.NO_SOUND)
+        if own { voice(a, l, mut v, 2, a.s.fajr, "ملف أضفته للفجر", true, .Tick, azkar.app.OWN_FAJR) }
+        button(mut v, l, "pick", "ملف آخر للفجر", .Plain, .PickFajr)
+    }
+    v.col("level", ui.Box { gap: 4.0, style: v.style(card(l)) }) { mut v =>
+        setting(mut v, l, "vol", "مستوى الصوت", "") { mut v =>
+            stepper(mut v, l, "s", "${n(a.s.volume.to_i64())}٪", knob(.Volume, a.s.volume.to_i64() - 10), knob(.Volume, if a.s.volume > 90 { 100 } else { a.s.volume.to_i64() + 10 }), 70.0)
+        }
+        flag(mut v, l, "ارتفاع تدريجي للصوت", "يبدأ هادئًا ثم يرتفع خلال ثوانٍ", a.s.fade, .Fade)
+        flag(mut v, l, "دعاء ما بعد الأذان", "بطاقة بالدعاء حين ينتهي الأذان الكامل", a.s.after_adhan, .AfterAdhan)
+    }
+    v.col("iqamah", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "الإقامة بعد الأذان")
+        for i in 0..5 {
+            setting(mut v, l, azkar.app.PRAYER_NAMES[i], azkar.app.PRAYER_NAMES[i], "") { mut v =>
+                stepper(mut v, l, "s", minutes(a.s.iqamah[i]), knob(.Iqamah(i), a.s.iqamah[i] - 1), knob(.Iqamah(i), a.s.iqamah[i] + 1), 84.0)
+            }
+        }
+    }
+}
+
+fn remind_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("pop", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "بطاقات الذكر")
+        pick(mut v, l, "ظهور بطاقة ذكر", "", ["لا تظهر", "كل ١٥ د", "كل ٣٠ د", "كل ساعة"], [0, 15, 30, 60], a.s.popup_minutes, .PopupMinutes)
+        pick(mut v, l, "مكانها", "", ["أسفل اليسار", "أسفل اليمين", "أعلى اليمين", "أعلى اليسار"], [0, 1, 2, 3], a.s.popup_corner.to_i64(), .PopupCorner)
+        pick(mut v, l, "مدة بقائها", "تتوقف المدة ما دام المؤشر فوقها", ["١٠ ث", "٢٠ ث", "٤٠ ث"], [10, 20, 40], a.s.popup_seconds, .PopupSeconds)
+    }
+    v.col("rem", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "التذكيرات")
+        pick(mut v, l, "قبل الأذان", "", ["بلا", "٥ د", "١٠ د", "١٥ د"], [0, 5, 10, 15], a.s.pre_minutes, .PreMinutes)
+        flag(mut v, l, "الإقامة", "", a.s.remind_iqamah, .RemindIqamah)
+        flag(mut v, l, "أذكار الصباح والمساء", "", a.s.remind_azkar, .RemindAzkar)
+        flag(mut v, l, "أذكار النوم", "", a.s.remind_sleep, .RemindSleep)
+        flag(mut v, l, "سورة الكهف يوم الجمعة", "", a.s.remind_kahf, .RemindKahf)
+        flag(mut v, l, "صيام الغد", "الاثنين والخميس والأيام البيض وعرفة وعاشوراء", a.s.remind_fast, .RemindFast)
+        flag(mut v, l, "ورد القرآن", "", a.s.remind_wird, .RemindWird)
+    }
+    v.col("dnd", ui.Box { gap: 6.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "عدم الإزعاج")
+        flag(mut v, l, "تلقائيًا مع ملء الشاشة", "أثناء الألعاب والعروض والاجتماعات", a.s.quiet_fullscreen, .QuietFullscreen)
+        if a.dnd() {
+            v.row("on", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                txt(mut v, "t", "مفعّل حتى ${clock_of(a, a.dnd_until)}", 14.5, BOLD, l.gold)
+                button(mut v, l, "off", "إلغاء", .Plain, .Dnd(0))
+            }
+        } else {
+            v.row("off", ui.Box { gap: 8.0 }) { mut v =>
+                button(mut v, l, "h1", "ساعة", .Plain, .Dnd(60))
+                button(mut v, l, "h2", "ساعتان", .Plain, .Dnd(120))
+                button(mut v, l, "t", "حتى الغد", .Plain, .Dnd(-1))
+            }
+        }
+    }
+}
+
+fn look_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("look", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "المظهر")
+        pick(mut v, l, "الألوان", "تلقائي: فاتح في النهار وداكن في الليل", ["تلقائي", "رقّ دافئ", "ليل هادئ"], [0, 1, 2], a.s.theme.to_i64(), .Theme)
+        pick(mut v, l, "الرفيق", "", ["فانوس", "هلال", "مسجد", "زخرفة فقط"], [0, 1, 2, 3], a.s.companion.to_i64(), .Companion)
+        flag(mut v, l, "الحركة الهادئة", "تنفس الرفيق ووضع الخشوع", a.s.motion, .Motion)
+    }
+    v.col("text", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "نص الأذكار")
+        naskh(mut v, "t", shown(a, "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ"), SIZES[a.s.font_step], l.ink)
+        setting(mut v, l, "size", "حجم الخط", "") { mut v =>
+            stepper(mut v, l, "s", n(a.s.font_step.to_i64() + 1), knob(.FontStep, a.s.font_step.to_i64() - 1), knob(.FontStep, if a.s.font_step < 5 { a.s.font_step.to_i64() + 1 } else { 5 }), 50.0)
+        }
+        flag(mut v, l, "إظهار التشكيل", "", a.s.marks, .Marks)
+        pick(mut v, l, "الساعة", "", ["١٢ ساعة", "٢٤ ساعة"], [0, 1], if a.s.hours24 { 1 } else { 0 }, .Hours24)
+    }
+}
+
+const SOURCES: [str; 8] = [
+    "القرآن الكريم: نص مشروع تنزيل (Tanzil Project)، النسخة المبسطة، منقول دون تغيير، برخصة المشاع الإبداعي CC BY 3.0. راجع tanzil.net للتحديثات.",
+    "الأذكار: من كتاب حصن المسلم للشيخ سعيد بن علي بن وهف القحطاني رحمه الله، ومصدر كل ذكر مكتوب تحته.",
+    "التفسير الميسر: مجمع الملك فهد لطباعة المصحف الشريف، منقول دون تغيير من موسوعة القرآن الكريم QuranEnc.com، الإصدار V1.0.1.",
+    "الأذان من ويكيميديا كومنز: عاقب عزيز (Aaqib Azeez) وآدم سيناغدا (Adam-synagda)، برخصة CC0.",
+    "الأذان من أرشيف الإنترنت: عاصم جاويد (Asim Javed) ومعظم ميرزا (Moazzam Mirza) وفؤاد عدن (Fouad Adan) ومسجد مركز كوالالمبور، سجله برايس فيغلي (Bryce Fegley). كلها ملك عام أو برخصة CC0.",
+    "التلاوات لا تأتي مع البرنامج، بل تُنزَّل حين تطلبها من موقع EveryAyah.com، وحقوقها لأصحابها.",
+    "الخطوط: أميري وIBM Plex Sans Arabic، برخصة SIL OFL.",
+    "المواقيت حساب فلكي قد يختلف دقائق عن مسجدك، فقارن به واضبط الفرق من «تعديل المواقيت». وإن وجدت خطأ في نص فلا تعتمد عليه وارجع إلى المصدر.",
+]
+
+fn news_text(a: azkar.app.App) -> str {
+    match a.news.stage {
+        .Unknown => "لم يُبحث عن تحديث بعد",
+        .Looking => "يبحث عن إصدار جديد…",
+        .Current => "لديك أحدث إصدار",
+        .Found => "الإصدار ${a.news.version} متاح",
+        .Getting => "يُنزَّل الإصدار ${a.news.version}${if a.got.size > 0 { "، ${azkar.ar.num(a.got.bytes * 100 / a.got.size)}٪" } else { "" }}",
+        .Ready => "الإصدار ${a.news.version} جاهز للتثبيت، وسيُعاد فتح البرنامج",
+        .Unreachable => "تعذر الوصول إلى صفحة الإصدارات في آخر محاولة",
+    }
+}
+
+fn app_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("app", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "البرنامج")
+        setting(mut v, l, "auto", "التشغيل مع بدء ويندوز", "يبدأ في شريط النظام دون نافذة") { mut v => switch(mut v, l, "s", a.autostart, .Autostart) }
+        flag(mut v, l, "البدء دون نافذة", "", a.s.start_hidden, .StartHidden)
+        flag(mut v, l, "الشريط العائم", "الوقت الباقي للصلاة وعداد تسبيح، ويظهر ويختفي بـ Ctrl+Alt+Z", a.s.pill, .Pill)
+    }
+    v.col("news", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "التحديثات")
+        flag(mut v, l, "التحديث التلقائي", "يبحث مرة في اليوم وينزّل الجديد، ثم يثبّته والنافذة مغلقة بعيدًا عن وقت الأذان", a.s.updates, .Updates)
+        setting(mut v, l, "now", "الإصدار ${azkar.app.VERSION}", news_text(a)) { mut v =>
+            match a.news.stage {
+                .Ready => button(mut v, l, "b", "التثبيت الآن", .Main, .ApplyUpdate),
+                .Found => button(mut v, l, "b", "تنزيل التحديث", .Main, .ApplyUpdate),
+                .Looking | .Getting => (),
+                _ => button(mut v, l, "b", "البحث عن تحديث", .Plain, .CheckUpdate),
+            }
+        }
+    }
+    v.col("data", ui.Box { gap: 8.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "بياناتك")
+        txt(mut v, "t", "ملف واحد فيه إعداداتك وأذكارك ومفضلتك وتقدمك، لتنقله إلى جهاز آخر. الاستعادة تضيف إلى ما عندك ولا تحذف أذكارك. ملفات الصوت لا تدخل فيه.", 13.5, UI, l.soft)
+        v.row("b", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, l, "save", "حفظ نسخة احتياطية", .Plain, .Backup)
+            button(mut v, l, "load", "استعادة نسخة", .Plain, .Restore)
+        }
+    }
+    v.col("src", ui.Box { gap: 6.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "المصادر والحقوق")
+        for i in 0..SOURCES.len() { v.col_ix(i, ui.Box {}) { mut v => txt(mut v, "t", SOURCES[i], 13.5, UI, l.soft) } }
+    }
+    v.col("about", ui.Box { gap: 6.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "عن البرنامج · الإصدار ${azkar.app.VERSION}")
+        txt(mut v, "t", "يعمل على جهازك دون إنترنت، بلا حسابات ولا جمع بيانات. لا يتصل إلا لتنزيل تلاوة تطلبها أو للبحث عن إصدار جديد. إغلاق النافذة يبقيه في شريط النظام ليؤذن ويذكّر، والإنهاء من قائمة الأيقونة.", 13.5, UI, l.soft)
+        setting(mut v, l, "dev", "المطوّر: Akram", "برنامج مجاني مفتوح المصدر، برخصة MIT") { mut v =>
+            button(mut v, l, "code", "المصدر على GitHub", .Plain, .Site(0))
+        }
+        button(mut v, l, "quit", "إنهاء البرنامج", .Plain, .Quit)
+    }
+}

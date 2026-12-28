@@ -1,0 +1,87 @@
+/// The two small windows: the card in a corner of the screen, and the floating pill.
+namespace azkar.view
+
+pub const TOAST_W: f64 = 388.0
+pub const PILL_W: f64 = 258.0
+pub const PILL_H: f64 = 54.0
+
+/// How tall the card must be for what it says.
+pub fn toast_h(a: azkar.app.App) -> f64 {
+    match a.toast {
+        .Zikr { id, .. } => {
+            let .Some(ix) = a.item_ix(id) else { return 160.0 }
+            // At least 36 letters fit on a line of the card.
+            let letters: u64 = azkar.ar.strip_marks(a.items[ix].text).len() / 2
+            let line: f64 = if has_pause(a.items[ix].text) { 51.0 } else { 42.0 }
+            108.0 + line * ((letters + 35) / 36).to_f64()
+        },
+        .Adhan { .. } => 176.0,
+        _ => 146.0,
+    }
+}
+
+pub fn toast_view(a: azkar.app.App, mut v: ui.View<Ev>) {
+    let l: Look = App_look(a)
+    let adhan: bool = a.toast is .Adhan { .. }
+    let glass: ui.Color = ui.Color.with_alpha(l.card, 0.96)
+    let base: ui.Style = if adhan { sky_style(a, 18.0) } else { ui.Style { bg: .Some(glass), radius: 18.0 } }
+    let st: ui.StyleId = v.style(ui.Style { direction: .RightToLeft, border_w: 1.0, border: .Some(if adhan { ui.Color.from_rgb(WHITE, 0.25) } else { l.line }), pad: ui.Insets.xy(18.0, 14.0), fade_enter: true, enter_dy: 14.0, color: .Some(l.ink), font: ui.Font.sized(14.0, UI), ..base })
+    v.col("toast", ui.Box { h: .Fill, gap: 6.0, justify: .SpaceBetween, style: st }) { mut v =>
+        if a.toast is .Zikr { .. } | .Note { .. } { v.on_click(.Do(.ToastTap)) }
+        match a.toast {
+            .None => (),
+            .Zikr { id, left } => {
+                let .Some(ix) = a.item_ix(id) else { return }
+                naskh(mut v, "t", shown(a, a.items[ix].text), 21.0, l.ink, .Right, 1.9)
+                v.row("f", ui.Box { justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                    button(mut v, l, "ok", if left > 1 { "قلتها · بقي ${n(left.to_i64())}" } else { "قلتها" }, .Main, .ToastTap)
+                    button(mut v, l, "x", "إغلاق", .Quiet, .ToastClose)
+                }
+            },
+            .Note { title, body, .. } => {
+                v.col("w", ui.Box { gap: 3.0 }) { mut v =>
+                    txt(mut v, "t", title, 17.0, BOLD, l.ink)
+                    txt(mut v, "b", body, 14.0, UI, l.soft)
+                }
+                v.row("f", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
+                    button(mut v, l, "ok", "فتح", .Main, .ToastTap)
+                    button(mut v, l, "x", "إغلاق", .Quiet, .ToastClose)
+                }
+            },
+            .Adhan { prayer, at, late } => {
+                v.col("w", ui.Box { gap: 3.0 }) { mut v =>
+                    txt(mut v, "t", "حان وقت صلاة ${azkar.app.PRAYER_NAMES[prayer.to_u64()]}", 21.0, BOLD, rgb(WHITE))
+                    txt(mut v, "b", if late { "دخل الوقت ${clock_of(a, at)}" } else { "${clock_of(a, at)} · ${a.s.place_name}" }, 14.5, UI, ui.Color.from_rgb(WHITE, 0.9))
+                }
+                v.row("f", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    if a.engine.audio is .Playing(_) { sky_button(mut v, "mute", "كتم", .Mute) }
+                    if !late { sky_button(mut v, "later", "ذكّرني بعد ٥ دقائق", .Snooze) }
+                    sky_button(mut v, "x", "إغلاق", .ToastClose)
+                }
+            },
+        }
+    }
+}
+
+fn sky_button(mut v: ui.View<Ev>, key: str, label: str, msg: azkar.app.Msg) {
+    let st: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(13.5, BOLD, .Center), color: .Some(rgb(WHITE)), bg: .Some(ui.Color.from_rgb(0x000000, 0.24)), hover_bg: .Some(ui.Color.from_rgb(0x000000, 0.38)), radius: 10.0, pad: ui.Insets.xy(14.0, 5.0) })
+    v.button_box(key, label, .Hug, .Fixed(34.0), st, .Do(msg))
+}
+
+pub fn pill_view(a: azkar.app.App, mut v: ui.View<Ev>) {
+    let next: azkar.prayer.Next = a.next_prayer()
+    let count: i64 = if a.preset_ix() is .Some(ix) { a.presets[ix].today } else { 0 }
+    let st: ui.StyleId = v.style(ui.Style { direction: .RightToLeft, pad: ui.Insets { left: 20.0, right: 7.0, top: 7.0, bottom: 7.0 }, ..sky_style(a, 27.0) })
+    v.row("pill", ui.Box { h: .Fill, gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.col("w", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.text_box("n", azkar.prayer.NAMES[next.prayer.to_u64()], .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.aligned(12.5, UI, .Right), color: .Some(rgb(WHITE)) }))
+            let left: i64 = next.at - a.now
+            // To the minute, so the pill need not wake every second.
+            let until: str = if left >= 3600 { "${n(left / 3600)}:${azkar.ar.pad2(left / 60 % 60)}" } else { minutes((left + 59) / 60) }
+            v.text_box("c", until, .Fill, .Fixed(22.0), v.style(ui.Style { font: ui.Font.aligned(15.0, BOLD, .Right), color: .Some(rgb(WHITE)) }))
+            v.on_drag { e => if e.kind is .Start { Option.Some(Ev.Do(.PillGrab)) } else { .None } }
+        }
+        let bead: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(15.0, BOLD, .Center), color: .Some(rgb(0x3A2A0C)), bg: .Some(rgb(0xFFF6E0)), hover_bg: .Some(rgb(0xFFFFFF)), pressed_bg: .Some(rgb(0xE9C987)), radius: 20.0 })
+        v.button_box("bead", if count == 0 { "سبّح" } else { n(count) }, .Fixed(76.0), .Fixed(40.0), bead, .Do(.Bead))
+    }
+}

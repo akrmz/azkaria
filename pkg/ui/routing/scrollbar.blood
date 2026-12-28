@@ -1,0 +1,161 @@
+/// AZKAR PATCH (whole file): a scrollbar for every `View.scroll` whose style names a `color`, the
+/// keys that scroll, and `View.reveal`. Upstream only scrolls by wheel or trackpad. The bar is on
+/// the side where lines end, inside the scroll's own padding, so it takes no room from the content.
+namespace ui.engine
+
+/// How far from the edge a press belongs to the bar.
+pub const BAR_GUTTER: f32 = 16.0
+const BAR_LEAST: f32 = 40.0
+const BAR_EDGE: f32 = 4.0
+const KEY_LINE: f32 = 72.0
+
+@derive(Copy)
+pub struct BarGrip { key: u64, grab: f32 }
+
+/// The thumb's top and height inside a scroll `box_h` tall; none when everything fits.
+@budget(max_heap_allocs: 0)
+pub fn bar_thumb(box_h: f32, most: f32, at: f32) -> Option<(f32, f32)> {
+    let track = box_h - 2.0 * BAR_EDGE
+    if !(most > 1.0) || track < BAR_LEAST + 10.0 { return .None }
+    let share = track * box_h / (box_h + most)
+    let h = if share < BAR_LEAST { BAR_LEAST } else { share }
+    .Some((BAR_EDGE + (track - h) * ui.clamp01(at / most), h))
+}
+
+/// The scroll offset that puts the thumb's top at `top`.
+@budget(max_heap_allocs: 0)
+pub fn bar_offset(box_h: f32, most: f32, top: f32) -> f32 {
+    let .Some((_, h)) = bar_thumb(box_h, most, 0.0) else { return 0.0 }
+    let room = box_h - 2.0 * BAR_EDGE - h
+    if room > 0.0 { most * ui.clamp01((top - BAR_EDGE) / room) } else { 0.0 }
+}
+
+/// Whether `x` is where the bar of scroll `s` is.
+@budget(max_heap_allocs: 0)
+priv fn on_bar(s: ScrollRange, x: f32, y: f32) -> bool {
+    if !s.bar || !(s.most > 1.0) || y < s.rect.y || y > s.rect.bottom() { return false }
+    if s.bar_left { x >= s.rect.x && x < s.rect.x + BAR_GUTTER } else { x <= s.rect.right() && x > s.rect.right() - BAR_GUTTER }
+}
+
+/// Adds the thumbs to the frame's marks, which are kept in node order.
+@budget(max_heap_allocs: 0)
+pub fn bar_marks(decl: Decl, laid: Laid, eph: Ephemera, now_ns: u64, mut shown: Shown) {
+    for i in 0..decl.len() {
+        if !(decl.kind[i] is Kind.Scroll) || i >= shown.presented.len() || i >= shown.style.len() { continue }
+        let .Some(ink) = shown.style[i].color else { continue }
+        let s = laid_scroll_range(decl, laid, i, decl.id[i])
+        let box = shown.presented[i]
+        let .Some((top, h)) = bar_thumb(box.h, s.most, eph.scroll_at(decl.id[i], now_ns).x) else { continue }
+        let held = eph.bar is .Some(b) && b.key == s.key
+        let near = held || eph.bar_near == s.key
+        let w: f32 = if near { 9.0 } else { 6.0 }
+        let x: f32 = if s.bar_left { BAR_EDGE } else { box.w - BAR_EDGE - w }
+        let a: f32 = if held { 0.75 } else if near { 0.6 } else { 0.38 }
+        shown.field_paints.push(PaintAt { node: i.to_u32(), mark: ui.PaintRect { at: ui.Rect.new(x, top, w, h), fill: ink.with_alpha(a), radius: w / 2.0 } })
+        let at = shown.field_paints.len() - 1
+        while at > 0 && shown.field_paints[at - 1].node > i.to_u32() {
+            let before = shown.field_paints[at - 1]
+            shown.field_paints[at - 1] = shown.field_paints[at]
+            shown.field_paints[at] = before
+            at -= 1
+        }
+    }
+}
+
+/// Moves `id`'s scroll to `y` on `spring`, or at once without one.
+@budget(max_heap_allocs: 0)
+pub fn Ephemera.scroll_to(mut e: Ephemera, id: ui.Id, y: f32, most: f32, t_ns: u64, spring: Option<motion.Spring>) -> bool {
+    scroll_set(mut e, id, Sprung.from(spring, e.scroll_at(id, t_ns), clamp(y, ui.nonneg_f32(most)), t_ns, 0.25), t_ns)
+}
+
+/// Brings the nodes a draw named with `View.reveal` into view, once for each new number.
+@budget(max_heap_allocs: 0)
+pub fn reveal(decl: Decl, laid: Laid, mut eph: Ephemera, now_ns: u64, spring: Option<motion.Spring>) -> bool {
+    let first = reveal_one(decl, laid, mut eph, 0, now_ns, spring)
+    reveal_one(decl, laid, mut eph, 1, now_ns, spring) || first
+}
+
+@budget(max_heap_allocs: 0)
+priv fn reveal_one(decl: Decl, laid: Laid, mut eph: Ephemera, spot: u64, now_ns: u64, spring: Option<motion.Spring>) -> bool {
+    if decl.reveal_serial[spot] == 0 || decl.reveal_serial[spot] == eph.revealed[spot] { return false }
+    let i = decl.reveal_node[spot].to_u64()
+    if i >= decl.len() || i >= laid.target.len() { return false }
+    eph.revealed[spot] = decl.reveal_serial[spot]
+    let up = decl.parent[i]
+    while up != ui.NO_NODE && !(decl.kind[up.to_u64()] is Kind.Scroll) { up = decl.parent[up.to_u64()] }
+    if up == ui.NO_NODE { return false }
+    let p = up.to_u64()
+    let s = laid_scroll_range(decl, laid, p, decl.id[p])
+    let y = laid.target[i].y - laid.target[p].y
+    let now = eph.scroll_of(decl.id[p])
+    if y >= now + 8.0 && y + laid.target[i].h <= now + s.height - 8.0 { return false }
+    eph.scroll_to(decl.id[p], y - s.height * 0.18, s.most, now_ns, spring)
+}
+
+namespace ui
+
+/// Scrolls so that the open row, column or stack can be seen, once for each new `serial` above 0.
+/// Two scrolling areas on show at once each have a `spot`, 0 or 1.
+pub fn View.reveal<Msg>(mut v: View<Msg>, serial: u64, spot: u64 = 0u64) {
+    if spot < 2 && v.paint_group() is .Some(node) { v.decl.reveal_node[spot] = node; v.decl.reveal_serial[spot] = serial }
+}
+
+/// A press at `(x, y)` on a scrollbar: takes the thumb, or brings it under the pointer first.
+@budget(max_heap_allocs: 0)
+fn bar_down<Msg>(mut w: Scene<Msg>, x: f32, y: f32) -> bool {
+    let .Some(s) = w.scroll_range(x, y) else { return false }
+    if !ui.engine.on_bar(s, x, y) { return false }
+    let id = ui.Id { bits: s.key }
+    let .Some((top, h)) = ui.engine.bar_thumb(s.rect.h, s.most, w.eph.scroll_at(id, w.now_ns).x) else { return false }
+    let local = y - s.rect.y
+    let inside = local >= top && local <= top + h
+    w.eph.bar = .Some(ui.engine.BarGrip { key: s.key, grab: if inside { local - top } else { h / 2.0 } })
+    if !inside { let _ = bar_move(mut w, y) }
+    true
+}
+
+/// The pointer moved to `y` while it holds a thumb.
+@budget(max_heap_allocs: 0)
+fn bar_move<Msg>(mut w: Scene<Msg>, y: f32) -> bool {
+    let .Some(b) = w.eph.bar else { return false }
+    let .Some(s) = w.scroll_range_for(b.key) else { w.eph.bar = .None; return false }
+    let moved = w.eph.scroll_to(ui.Id { bits: b.key }, ui.engine.bar_offset(s.rect.h, s.most, y - s.rect.y - b.grab), s.most, w.now_ns, .None)
+    if moved { w.scroll_moved = true }
+    moved
+}
+
+/// Keeps which bar the pointer is near, so that it grows a little; true when that changed.
+@budget(max_heap_allocs: 0)
+fn bar_hover<Msg>(mut w: Scene<Msg>, x: f32, y: f32) -> bool {
+    let near = if w.scroll_range(x, y) is .Some(s) && ui.engine.on_bar(s, x, y) { s.key } else { 0u64 }
+    let changed = near != w.eph.bar_near
+    w.eph.bar_near = near
+    changed
+}
+
+/// Up, Down, Page Up, Page Down, Home and End move the tallest scroll on show when nothing else
+/// wants them. Counted from where the last one leads, so that a held key keeps its pace.
+@budget(max_heap_allocs: 0)
+fn key_scroll<Msg>(mut w: Scene<Msg>, key: KeyIn, mods: Mods) -> bool {
+    if mods.cmd || mods.ctrl || mods.opt || mods.shift || w.eph.caret is .Some(_) { return false }
+    if !(key is .Up | .Down | .PageUp | .PageDown | .Home | .End) { return false }
+    let best: Option<ui.engine.ScrollRange> = .None
+    for s in w.routing.displayed.scrolls {
+        if s.most > 1.0 && (if best is .Some(b) { s.height > b.height } else { true }) { best = .Some(s) }
+    }
+    let .Some(s) = best else { return false }
+    let id = ui.Id { bits: s.key }
+    let from = w.eph.scroll_of(id)
+    let page = s.height * 0.86
+    let to = match key {
+        .Up => from - ui.engine.KEY_LINE
+        .Down => from + ui.engine.KEY_LINE
+        .PageUp => from - page
+        .PageDown => from + page
+        .Home => 0.0
+        _ => s.most
+    }
+    let moved = w.eph.scroll_to(id, to, s.most, w.now_ns, w.motion.spring(.Scroll))
+    if moved { w.scroll_moved = true }
+    moved
+}

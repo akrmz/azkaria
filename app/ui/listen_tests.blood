@@ -1,0 +1,170 @@
+/// Reciting with downloads, the tasbih after the prayer, and changing to a newer version.
+namespace azkar.app
+
+const D: str = "/data"
+priv fn at() -> Dirs { Dirs { assets: "/app", data: D.clone() } }
+const NOON: i64 = 1789815600
+
+/// The internet, as far as the app sees it: what was asked for, and what has arrived.
+layer Web: azkar.host.Net needs { Seen, std.sys.Fs } {
+    fn fetch(list: str) -> bool { Seen.add("fetch ${list.lines()[0]} +${list.lines().len()}"); true }
+    fn state() -> azkar.host.Fetch {
+        let last: str = ""
+        for s in Seen.lines() { if s.starts_with("net ") { last = s.clone() } }
+        if last == "net done" { return azkar.host.Fetch { state: .Done } }
+        if last == "net failed" { return azkar.host.Fetch { state: .Failed, trouble: .Connection } }
+        azkar.host.Fetch { state: .Running, done: 2, total: 5 }
+    }
+    fn cancel() { Seen.add("cancel") }
+    fn digest(path: str) -> str { if std.sys.Fs.exists(path) ?? false { "aa00000000000000000000000000000000000000000000000000000000000000" } else { "" } }
+}
+
+/// Plays only what is on the disk.
+layer Disc: azkar.host.AudioPlayer needs { Seen, std.sys.Fs } {
+    fn play(path: str, volume: u64, fade_ms: u64) -> bool {
+        let here: bool = std.sys.Fs.exists(path) ?? false
+        if here { Seen.add("play ${std.path.file_name(path) ?? ""}") }
+        here
+    }
+    fn stop() { Seen.add("stop") }
+    fn set_volume(volume: u64) {}
+    fn hold(on: bool) -> bool { Seen.add(if on { "hold" } else { "go on" }); true }
+}
+
+layer Setup: azkar.host.Desktop needs { Seen } {
+    fn poll() -> u32 { 0 }
+    fn set_tip(text: str) {}
+    fn set_menu(lines: str) {}
+    fn presence() -> azkar.host.Presence { .Here }
+    fn autostart() -> bool { false }
+    fn set_autostart(on: bool) -> bool { false }
+    fn pick_sound() -> Option<str> { .None }
+    fn pick_backup(save: bool) -> Option<str> { .None }
+    fn zone_at(name: str, at: i64) -> Option<i64> { .None }
+    fn copy(text: str) -> bool { false }
+    fn work_area() -> azkar.host.Area { azkar.host.Area { x: 0.0, y: 0.0, w: 800.0, h: 600.0 } }
+    fn front(title: str) {}
+    fn drag() -> Option<(i64, i64)> { .None }
+    fn over(title: str) -> bool { false }
+    fn browse(url: str) { Seen.add("browse $url") }
+    fn install(setup: str, hidden: bool) -> bool { Seen.add("install $setup hidden $hidden"); true }
+}
+
+priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("x"))?
+}
+
+test "a surah that is not here is downloaded and recited as it arrives; the adhan has the right of way" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+        let a: App = load(at(), NOON, 10800)
+        a.s.updates = false
+        let r: str = "$D/recitations/Alafasy_64kbps"
+        a.update(.Recite(azkar.quran.verse(112, 1) ?? 0))
+        perform(mut a, at())
+        assert a.player.waiting && a.job == (Job.Surah { reciter: 4, surah: 111 }) && Seen.lines()[0].starts_with("fetch https://everyayah.com/data/Alafasy_64kbps/001001.mp3")
+        put("$r/basmala.mp3")?
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert a.player.sounding && a.player.intro && Seen.lines()[1] == "play basmala.mp3"
+        // The first verse has not come yet when the basmala ends.
+        a.update(.Host(azkar.host.SOUND_ENDED)); perform(mut a, at())
+        assert a.player.waiting && !a.player.sounding
+        for i in 1..5 { put("$r/112/11200$i.mp3")? }
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert a.player.sounding && !a.player.waiting && azkar.quran.place(a.player.verse) == (112, 1)
+        a.update(.ReciteToggle); perform(mut a, at())
+        assert a.player.paused && Seen.lines()[Seen.lines().len() - 1] == "hold"
+        a.update(.ReciteToggle); perform(mut a, at())
+        assert Seen.lines()[Seen.lines().len() - 1] == "go on"
+        Seen.add("net done")
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert a.job is .None
+        // The adhan takes over, and the recitation waits for the user.
+        a.engine.audio = .Playing(1)
+        a.yield_sound()
+        a.update(.ReciteToggle); perform(mut a, at())
+        assert a.player.paused
+        a.engine.audio = .Idle
+        a.update(.ReciteToggle); perform(mut a, at())
+        assert a.player.sounding && !a.player.paused && Seen.lines()[Seen.lines().len() - 1] == "play 112001.mp3"
+        a.update(.ReciteStop); perform(mut a, at())
+        assert !a.player.on && Seen.lines()[Seen.lines().len() - 1] == "stop"
+    }
+}
+
+test "without the internet the user is told, and nothing goes on waiting" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+        let a: App = load(at(), NOON, 10800)
+        a.s.updates = false
+        a.update(.GetSurah(0)); a.update(.GetSurah(1)); a.update(.Recite(0))
+        perform(mut a, at())
+        Seen.add("net failed")
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert !a.player.on && a.queue.len() == 0 && a.job is .None && a.notice == trouble(.Connection)
+    }
+}
+
+test "surahs on the disk are known, queued ones wait their turn, and one can be deleted" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+        let a: App = load(at(), NOON, 10800)
+        a.s.updates = false
+        for i in 1..4 { put("$D/recitations/Alafasy_64kbps/108/10800$i.mp3")? }
+        put("$D/recitations/Alafasy_64kbps/109/109001.mp3")?
+        a.update(.Go(.Quran)); perform(mut a, at())
+        assert a.surahs_here() == 1 && a.have[107] && !a.have[108]
+        a.update(.GetAll); perform(mut a, at())
+        assert a.queue.len() == 112 && a.job == (Job.Surah { reciter: 4, surah: 0 }) && a.queued(0) && !a.queued(107)
+        a.update(.StopGet); perform(mut a, at())
+        assert a.queue.len() == 0 && Seen.lines()[Seen.lines().len() - 1] == "cancel"
+        a.update(.DropSurah(107)); perform(mut a, at())
+        assert a.surahs_here() == 0
+    }
+}
+
+test "the tasbih after a prayer goes through its hundred, counts for each phrase, and can be taken back" {
+    let a: App = App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), NOON, 10800)
+    a.update(.AfterPrayer)
+    for _ in 0..40 { a.update(.Bead) }
+    assert a.step_at == 1 && a.step_done == 7 && a.presets[0].today == 33 && a.presets[1].today == 7
+    a.update(.Unbead)
+    assert a.step_done == 6 && a.presets[1].today == 6
+    for _ in 0..61 { a.update(.Bead) }
+    assert a.step_at == NO_STEP && a.presets[2].today == 33 && a.beads_today() == 99
+    a.update(.Preset(1)); a.update(.BeadReset)
+    assert a.presets[0].today == 0
+    a.update(.Unbead)
+    assert a.presets[0].today == 33 && a.presets[0].total == 33
+    a.update(.Unbead)
+    assert a.presets[0].today == 32
+}
+
+test "a new version is found, checked, and put in place only when nobody is disturbed, and once" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+        let a: App = load(at(), NOON, 10800)
+        a.main_open = true
+        beat(mut a, at(), NOON + 1, 10800)
+        beat(mut a, at(), NOON + 70, 10800)
+        assert a.job == Job.Check && a.news.stage == .Looking
+        std.sys.Fs.make_dir_all("$D/update")?
+        let sum: str = "aa00000000000000000000000000000000000000000000000000000000000000"
+        std.sys.Fs.write_atomic("$D/update/latest.json", std.bytes.of_str("{\"version\":\"99.0.0\",\"sha256\":\"$sum\"}"))?
+        Seen.add("net done")
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert a.job == Job.Update && a.news.stage == .Getting
+        put("$D/update/Azkaria-Setup.exe")?
+        a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
+        assert a.news.stage == .Ready && !a.quitting
+        beat(mut a, at(), NOON + 80, 10800)
+        assert !a.quitting
+        a.main_open = false
+        beat(mut a, at(), NOON + 90, 10800)
+        assert a.quitting && Seen.lines()[Seen.lines().len() - 1] == "install $D/update/Azkaria-Setup.exe hidden true"
+        // It did not work: the old version is back, and does not try by itself again.
+        let b: App = load(at(), NOON + 100, 10800)
+        assert b.news.tried == "99.0.0"
+        b.news = News { stage: .Ready, version: "99.0.0", sha: sum.clone(), tried: b.news.tried.clone(), next: 1 }
+        b.main_open = false
+        beat(mut b, at(), NOON + 110, 10800)
+        assert !b.quitting
+    }
+}

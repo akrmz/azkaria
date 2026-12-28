@@ -1,0 +1,103 @@
+/// The small calculators: zakat, the khatmah plan, streaks.
+namespace azkar.tools
+
+pub const NISAB_GOLD_G: f64 = 85.0
+pub const NISAB_SILVER_G: f64 = 595.0
+
+@derive(Copy) pub struct Zakat {
+    gold_price: f64 = 0.0
+    silver_price: f64 = 0.0
+    by_silver: bool = false
+    cash: f64 = 0.0
+    gold_g: f64 = 0.0
+    silver_g: f64 = 0.0
+    investments: f64 = 0.0
+    goods: f64 = 0.0
+    owed_to_me: f64 = 0.0
+    debts: f64 = 0.0
+}
+
+@derive(Copy) pub struct ZakatResult { net: f64, nisab: f64, due: f64, ready: bool }
+
+priv fn positive(x: f64) -> f64 { if x > 0.0 { x } else { 0.0 } }
+
+/// 2.5 % of the net wealth once it reaches the nisab. Not `ready` until the metal price is known.
+pub fn zakat(z: Zakat) -> ZakatResult {
+    let nisab: f64 = if z.by_silver { NISAB_SILVER_G * positive(z.silver_price) } else { NISAB_GOLD_G * positive(z.gold_price) }
+    let have: f64 = positive(z.cash) + positive(z.gold_g) * positive(z.gold_price) + positive(z.silver_g) * positive(z.silver_price) + positive(z.investments) + positive(z.goods) + positive(z.owed_to_me)
+    let net: f64 = positive(have - positive(z.debts))
+    let ready: bool = nisab > 0.0
+    ZakatResult { net, nisab, due: if ready && net >= nisab { std.f64.floor(net * 2.5 + 0.5) / 100.0 } else { 0.0 }, ready }
+}
+
+pub const PAGES: i64 = 604
+
+@derive(Copy, Eq) pub struct Khatmah { start_day: i64 = 0, days: i64 = 30, page: i64 = 0, done_count: i64 = 0 }
+
+@derive(Copy) pub struct WirdPlan { target: i64, left: i64, days_left: i64, juz: i64, behind: i64 }
+
+/// `read_today` pages are already part of `page`; the target is fixed at the start of the day.
+pub fn plan(k: Khatmah, today: i64, read_today: i64) -> WirdPlan {
+    let gone: i64 = if today < k.start_day { 0 } else { today - k.start_day }
+    let days_left: i64 = if gone >= k.days { 1 } else { k.days - gone }
+    let at_dawn: i64 = if k.page - read_today < 0 { 0 } else { k.page - read_today }
+    let left: i64 = PAGES - at_dawn
+    let target: i64 = (left + days_left - 1) / days_left
+    let expected: i64 = PAGES * (if gone > k.days { k.days } else { gone }) / k.days
+    WirdPlan { target, left: PAGES - k.page, days_left, juz: juz_of(k.page + 1), behind: if expected > at_dawn { expected - at_dawn } else { 0 } }
+}
+
+/// Juz of a page of the 604-page Madinah mushaf: the first has 21 pages, the others 20.
+pub fn juz_of(page: i64) -> i64 {
+    if page <= 21 { return 1 }
+    let j: i64 = (page - 2) / 20 + 1
+    if j > 30 { 30 } else { j }
+}
+
+priv fn has(xs: [i64], x: i64) -> bool {
+    for v in xs { if v == x { return true } }
+    false
+}
+
+/// Consecutive days ending today or yesterday, so a day in progress never reads as a broken streak.
+pub fn streak(days_done: [i64], today: i64) -> u64 {
+    let day: i64 = if has(days_done, today) { today } else { today - 1 }
+    let n: u64 = 0
+    while has(days_done, day) {
+        n += 1
+        day -= 1
+    }
+    n
+}
+
+pub const QADAA: [str; 6] = ["الفجر", "الظهر", "العصر", "المغرب", "العشاء", "أيام الصيام"]
+
+test "zakat is a fortieth, and only from the nisab up" {
+    let z: Zakat = Zakat { gold_price: 100.0, cash: 8500.0 }
+    assert zakat(z).due == 212.5 && zakat(z).nisab == 8500.0
+    assert zakat(Zakat { cash: 8499.0, ..z }).due == 0.0
+    assert zakat(Zakat { cash: 9000.0, debts: 600.0, ..z }).due == 0.0
+    assert zakat(Zakat { by_silver: true, silver_price: 1.0, cash: 600.0 }).due == 15.0
+    assert !zakat(Zakat { cash: 1.0e9 }).ready && zakat(Zakat { cash: -5.0, ..z }).net == 0.0
+}
+
+test "a khatmah in thirty days, read as planned, ends on the last" {
+    let k: Khatmah = Khatmah { start_day: 100, days: 30 }
+    for d: i64 in 100i64..130i64 {
+        let p: WirdPlan = plan(k, d, 0)
+        assert p.target >= 1 && p.behind <= 1
+        k.page += p.target
+    }
+    assert k.page == PAGES
+    // Reading during the day does not move that day's target.
+    let half: Khatmah = Khatmah { start_day: 100, days: 30, page: 10 }
+    assert plan(half, 100, 10).target == plan(Khatmah { page: 0, ..half }, 100, 0).target
+}
+
+test "juz boundaries of the Madinah mushaf" {
+    assert juz_of(1) == 1 && juz_of(21) == 1 && juz_of(22) == 2 && juz_of(41) == 2 && juz_of(42) == 3 && juz_of(582) == 30 && juz_of(581) == 29 && juz_of(604) == 30 && juz_of(605) == 30
+}
+
+test "streaks survive an unfinished today and end at a gap" {
+    assert streak([10, 9, 8, 6], 10) == 3 && streak([9, 8, 6], 10) == 2 && streak([8], 10) == 0 && streak([], 5) == 0
+}

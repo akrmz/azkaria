@@ -1,0 +1,19 @@
+/// Shapes of the bundled, read-only content.
+namespace azkar.content
+
+pub struct Zikr { id: u32, cat: u8, repeat: u32, text: str, source: str, virtue: str }
+pub struct Ayah { text: str, place: str }
+pub struct Surah { name: str, page: u32, ayat: u32 }
+pub struct Name { name: str, meaning: str }
+/// `method` indexes `azkar.prayer.METHODS`; it is only the suggested default for the city.
+/// `zone` is the name Windows knows the time zone by; its rules come from Windows, so they stay current.
+pub struct City { name: str, country: str, lat: f64, lon: f64, method: u8, zone: str }
+
+pub const MORNING: u8 = 0u8
+pub const EVENING: u8 = 1u8
+pub const SLEEP: u8 = 2u8
+pub const CATEGORY_COUNT: u64 = 10u64
+pub const CATEGORIES: [str; 10] = [
+    "أذكار الصباح", "أذكار المساء", "أذكار النوم", "أذكار الاستيقاظ", "أذكار بعد الصلاة",
+    "أذكار المسجد والأذان", "أدعية السفر", "أدعية الهم والكرب", "أدعية قرآنية", "أدعية نبوية",
+]

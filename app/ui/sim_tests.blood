@@ -1,0 +1,183 @@
+/// Whole days of the real app, on a simulated clock, disk and speaker, in milliseconds.
+namespace azkar.app
+
+shareable service Seen {
+    fn add(line: str)
+    fn lines() -> Vec<str>
+}
+
+layer Seen.Memory(): Seen {
+    let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    fn add(line: str) { log.with_mutex({ mut v => v.push(line.clone()) }) }
+    fn lines() -> Vec<str> { log.with_mutex({ mut v => v.clone() }) }
+}
+
+layer Speaker: azkar.host.AudioPlayer needs { Seen } {
+    fn play(path: str, volume: u64, fade_ms: u64) -> bool { Seen.add("play ${(std.path.file_name(path) ?? "")}"); true }
+    fn stop() { Seen.add("stop") }
+    fn set_volume(volume: u64) {}
+    fn hold(on: bool) -> bool { Seen.add(if on { "hold" } else { "go on" }); true }
+}
+
+layer Board: azkar.host.Notifier needs { Seen } { fn notify(title: str, body: str) { Seen.add(title) } }
+
+const ROOT: str = "/data"
+priv fn dirs() -> Dirs { Dirs { assets: "/app", data: ROOT.clone() } }
+
+priv fn tally(lines: Vec<str>, start: str) -> u64 {
+    let n: u64 = 0
+    for l in lines { if l.starts_with(start) { n += 1 } }
+    n
+}
+
+/// 2026-04-23 21:00 UTC, the evening before Egypt's clocks go forward at midnight (local) to UTC+3.
+const EVE: i64 = 1776978000
+
+test "a full day across midnight and a daylight-saving change: five adhans, once each" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+        let zero: i64 = (std.sys.Clock.wall().ns / 1000000000)
+        let a: App = load(dirs(), EVE, 7200)
+        beat(mut a, dirs(), EVE, 7200)
+        let cards: u64 = 0
+        let had: bool = false
+        for _ in 0..17279 {
+            std.sys.Clock.Test.advance(std.time.seconds(5))
+            let now: i64 = EVE + (std.sys.Clock.wall().ns / 1000000000) - zero
+            beat(mut a, dirs(), now, if now >= EVE + 3600 { 10800 } else { 7200 })
+            let zikr: bool = a.toast is .Zikr { .. }
+            if zikr && !had { cards += 1 }
+            had = zikr
+        }
+        let seen: Vec<str> = Seen.lines()
+        // Isha of the first evening was already open when the app started; it is shown, not sounded.
+        assert tally(seen, "play adhan_full.mp3") == 4 && tally(seen, "play fajr_full.mp3") == 1 && tally(seen, "حان وقت صلاة") == 6
+        for p in PRAYER_NAMES { assert tally(seen, "حان وقت صلاة $p") == (if p == "العشاء" { 2 } else { 1 }) }
+        assert a.zone == 10800 && a.day == 20567 && !a.save_failed
+        assert cards > 25 && cards < 50
+    }
+}
+
+test "restarting the app inside the adhan minute does not repeat it" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+        let a: App = load(dirs(), EVE, 7200)
+        let at: i64 = a.next_prayer().at
+        beat(mut a, dirs(), at + 1, 10800)
+        assert tally(Seen.lines(), "play") == 1
+        for i: i64 in 2i64..40i64 {
+            let again: App = load(dirs(), at + i, 10800)
+            beat(mut again, dirs(), at + i, 10800)
+        }
+        assert tally(Seen.lines(), "play") == 1
+    }
+}
+
+test "progress, tasbih and settings survive a restart; a new day starts fresh" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.AudioPlayer.Silent, azkar.host.Notifier.Silent, azkar.host.Desktop.Silent } {
+        let a: App = load(dirs(), EVE, 7200)
+        a.update(.OpenCat(0))
+        for _ in 0..a.reading.len() * 101 { if !a.is_finished(0) { a.update(.Count) } }
+        assert a.is_finished(0) && a.celebrate == 1 && a.streak(0) == 1
+        a.update(.Preset(2))
+        for _ in 0..34 { a.update(.Bead) }
+        a.update(.City(0))
+        a.update(.Set { knob: .Volume, to: 15 })
+        a.update(.Pages(20))
+        beat(mut a, dirs(), EVE + 5, 7200)
+        let c: App = load(dirs(), EVE + 60, 7200)
+        assert c.is_finished(0) && c.progress(0).0 == c.progress(0).1
+        assert c.presets[1].today == 34 && c.presets[1].total == 34 && c.s.volume == 15 && c.s.place_name == "مكة المكرمة" && c.s.method == 1
+        assert c.khatmah.page == 20 && c.pages_today() == 20
+        beat(mut c, dirs(), EVE + DAY, 7200)
+        assert !c.is_finished(0) && c.progress(0).0 == 0 && c.streak(0) == 1 && c.presets[1].today == 0 && c.presets[1].total == 34
+    }
+}
+
+test "do not disturb holds the adhan back and shows it late and silent" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+        let a: App = load(dirs(), EVE, 7200)
+        beat(mut a, dirs(), EVE, 7200)
+        let fajr: i64 = a.tomorrow.at[0]
+        beat(mut a, dirs(), fajr - 1200, 10800)
+        a.update(.Dnd(60))
+        let before: u64 = tally(Seen.lines(), "حان")
+        for i: i64 in 0i64..59i64 { beat(mut a, dirs(), fajr - 1200 + i * 60, 10800) }
+        assert a.toast is .None && tally(Seen.lines(), "حان") == before && tally(Seen.lines(), "play") == 0
+        beat(mut a, dirs(), fajr + 2460, 10800)
+        assert (a.toast is .Adhan { late, .. }) && late && tally(Seen.lines(), "play") == 0
+    }
+}
+
+layer Resting: azkar.host.Desktop {
+    fn poll() -> u32 { 0 }
+    fn set_tip(text: str) {}
+    fn set_menu(lines: str) {}
+    fn presence() -> azkar.host.Presence { .Here }
+    fn autostart() -> bool { false }
+    fn set_autostart(on: bool) -> bool { false }
+    fn pick_sound() -> Option<str> { .Some("C:\\music\\My zikr.MP3") }
+    fn pick_backup(save: bool) -> Option<str> { .Some("C:\\music\\copy.json") }
+    fn zone_at(name: str, at: i64) -> Option<i64> { if name == "Arab Standard Time" { .Some(10800) } else { .None } }
+    fn copy(text: str) -> bool { false }
+    fn work_area() -> azkar.host.Area { azkar.host.Area { x: 0.0, y: 0.0, w: 800.0, h: 600.0 } }
+    fn front(title: str) {}
+    fn drag() -> Option<(i64, i64)> { .Some((40, 50)) }
+    fn browse(url: str) {}
+    fn install(setup: str, hidden: bool) -> bool { false }
+    fn over(title: str) -> bool { title == CARD }
+}
+
+test "a card under the pointer stays; own recordings, targets and the pill's place are kept" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Resting } {
+        std.sys.Fs.make_dir_all("C:/music")?
+        std.sys.Fs.write_atomic("C:/music/My zikr.MP3", std.bytes.of_str("sound"))?
+        let a: App = load(dirs(), EVE + 7200, 10800)
+        beat(mut a, dirs(), EVE + 7200, 10800)
+        a.toast = .Zikr { id: 3, left: 2 }
+        a.toast_until = a.now + 5
+        for i: i64 in 1i64..90i64 { beat(mut a, dirs(), EVE + 7200 + i, 10800) }
+        assert a.toast is .Zikr { .. }
+        a.update(.PickZikr(3))
+        a.update(.PickSound)
+        a.update(.Target(99))
+        a.update(.PillGrab)
+        a.update(.Autostart)
+        beat(mut a, dirs(), EVE + 7300, 10800)
+        a.update(.PlayZikr(3))
+        beat(mut a, dirs(), EVE + 7302, 10800)
+        assert tally(Seen.lines(), "play 3.mp3") == 1 && !a.autostart
+        let c: App = load(dirs(), EVE + 7400, 10800)
+        assert (c.clip(3) is .Some(_)) && (c.clip(4) is .None) && c.s.voice == "My zikr.MP3" && c.presets[0].target == 99
+        assert c.s.pill_x == 40 && c.s.pill_y == 50
+    }
+}
+
+test "a day on a failing disk with crashes: no crash, no adhan twice, no count lost once saved" {
+    verify.property(seed: 0x24, trials: 12) { mut t =>
+        provide { std.sim.SimDisk(), std.sys.SimFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+            let now: i64 = EVE + 20000
+            let a: App = load(dirs(), now, 10800)
+            let floor: i64 = 0
+            let told: i64 = 0
+            for step in 0..420 {
+                now += 211
+                if t.pick(9) == 0 { std.sim.Disk.faults_from(mut t, 40, 3000000) }
+                if t.pick(6) == 0 { std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1u64 << 40u64 }) }
+                if step % 3 == 0 { a.update(.Bead); told += 1 }
+                beat(mut a, dirs(), now, 10800)
+                if a.pending.len() == 0 && !a.save_failed { floor = told }
+                if t.pick(90) == 0 {
+                    std.sim.Disk.crash_from(mut t)
+                    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1u64 << 40u64 })
+                    a = load(dirs(), now, 10800)
+                    if a.presets[0].total < floor || a.presets[0].total > told { return false }
+                    told = a.presets[0].total
+                    floor = told
+                }
+            }
+            let heard: Vec<str> = Seen.lines()
+            // With a healthy record on disk there is never a second one. A failing disk can lose the
+            // record, but the running app still remembers, so only a crash in between could repeat it.
+            tally(heard, "play") <= 6
+        }
+    }
+}

@@ -1,0 +1,205 @@
+/// Offline prayer times. The sun's position follows Jean Meeus, "Astronomical Algorithms",
+/// evaluated at the moment of each prayer itself, not once a day.
+namespace azkar.prayer
+
+pub const FAJR: u8 = 0u8
+pub const SUNRISE: u8 = 1u8
+pub const DHUHR: u8 = 2u8
+pub const ASR: u8 = 3u8
+pub const MAGHRIB: u8 = 4u8
+pub const ISHA: u8 = 5u8
+pub const NAMES: [str; 6] = ["الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء"]
+
+pub struct Method {
+    name: str
+    fajr_angle: f64
+    isha_angle: f64
+    /// Minutes after Maghrib, for methods that fix Isha instead of using an angle.
+    isha_minutes: i64 = 0
+    isha_ramadan_minutes: i64 = 0
+    /// One minute after the zenith, so that Dhuhr never starts at the forbidden moment itself.
+    dhuhr_minutes: i64 = 1
+}
+
+pub const METHODS: [Method; 5] = [
+    Method { name: "الهيئة المصرية العامة للمساحة", fajr_angle: 19.5, isha_angle: 17.5 },
+    Method { name: "أم القرى - مكة المكرمة", fajr_angle: 18.5, isha_angle: 0.0, isha_minutes: 90, isha_ramadan_minutes: 120, dhuhr_minutes: 0 },
+    Method { name: "رابطة العالم الإسلامي", fajr_angle: 18.0, isha_angle: 17.0 },
+    Method { name: "أمريكا الشمالية (ISNA)", fajr_angle: 15.0, isha_angle: 15.0 },
+    Method { name: "جامعة العلوم الإسلامية بكراتشي", fajr_angle: 18.0, isha_angle: 18.0 },
+]
+
+@derive(Copy) pub struct Rules {
+    method: u64 = 0
+    /// Shadow length for Asr: false = Shafi'i, Maliki, Hanbali; true = Hanafi.
+    hanafi: bool = false
+    /// Minutes added by hand to each of the six times.
+    offsets: [i64; 6] = [0, 0, 0, 0, 0, 0]
+    ramadan: bool = false
+}
+
+/// Unix seconds, indexed by `FAJR` .. `ISHA`.
+@derive(Copy) pub struct Times { at: [i64; 6] }
+
+const DEG: f64 = 0.017453292519943295
+const DAY: i64 = 86400
+
+priv fn sin_d(x: f64) -> f64 { std.f64.sin(x * DEG) }
+priv fn cos_d(x: f64) -> f64 { std.f64.cos(x * DEG) }
+priv fn wrap_deg(x: f64) -> f64 { std.f64.rem_euclid(x, 360.0) }
+/// The equivalent angle in -180..180.
+priv fn near_zero(x: f64) -> f64 { x - 360.0 * std.f64.floor((x + 180.0) / 360.0) }
+
+@derive(Copy) priv struct Sun { decl: f64, ra: f64, sidereal: f64 }
+
+/// Where the sun is, `when` days (with their fraction, UTC) after 1970-01-01.
+priv fn sun_at(when: f64) -> Sun {
+    let d: f64 = when + 2440587.5 - 2451545.0
+    let t: f64 = d / 36525.0
+    let t2: f64 = t * t
+    let l0: f64 = wrap_deg(280.4664567 + 36000.76983 * t + 0.0003032 * t2)
+    let moon: f64 = wrap_deg(218.3165 + 481267.8813 * t)
+    let node: f64 = wrap_deg(125.04452 - 1934.136261 * t + 0.0020708 * t2 + t2 * t / 450000.0)
+    let m: f64 = wrap_deg(357.52911 + 35999.05029 * t - 0.0001537 * t2)
+    let center: f64 = (1.914602 - 0.004817 * t - 0.000014 * t2) * sin_d(m) + (0.019993 - 0.000101 * t) * sin_d(2.0 * m) + 0.000289 * sin_d(3.0 * m)
+    let lambda: f64 = l0 + center - 0.00569 - 0.00478 * sin_d(node)
+    let gmst: f64 = wrap_deg(280.46061837 + 360.98564736629 * d + 0.000387933 * t2 - t2 * t / 38710000.0)
+    let d_psi: f64 = (-17.2 * sin_d(node) - 1.32 * sin_d(2.0 * l0) - 0.23 * sin_d(2.0 * moon) + 0.21 * sin_d(2.0 * node)) / 3600.0
+    let d_eps: f64 = (9.2 * cos_d(node) + 0.57 * cos_d(2.0 * l0) + 0.10 * cos_d(2.0 * moon) - 0.09 * cos_d(2.0 * node)) / 3600.0
+    let eps0: f64 = 23.439291 - 0.013004167 * t - 0.0000001639 * t2 + 0.0000005036 * t2 * t
+    let eps: f64 = eps0 + 0.00256 * cos_d(node)
+    Sun {
+        decl: std.f64.asin(sin_d(eps) * sin_d(lambda)) / DEG,
+        ra: wrap_deg(std.f64.atan2(cos_d(eps) * sin_d(lambda), cos_d(lambda)) / DEG),
+        sidereal: gmst + d_psi * cos_d(eps0 + d_eps),
+    }
+}
+
+/// One place on one day. `noon` is the transit as a fraction of the UTC day, `decl` the sun's then.
+@derive(Copy) priv struct Day { days: f64, lat: f64, lon: f64, noon: f64, decl: f64 }
+
+/// Fraction of the UTC day at which the sun reaches `altitude`; `.None` when it never does.
+/// Each round looks at the sun where the last one put it, so its drift during the day is counted.
+priv fn crossing(d: Day, altitude: f64, evening: bool) -> Option<f64> {
+    let m: f64 = if evening { d.noon + 0.25 } else { d.noon - 0.25 }
+    for _ in 0..6 {
+        let s: Sun = sun_at(d.days + m)
+        let c: f64 = (sin_d(altitude) - sin_d(d.lat) * sin_d(s.decl)) / (cos_d(d.lat) * cos_d(s.decl))
+        if !(c >= -1.0 && c <= 1.0) { return .None }
+        let want: f64 = std.f64.acos(c) / DEG
+        let hour: f64 = near_zero(s.sidereal + d.lon - s.ra)
+        m += near_zero((if evening { want } else { 0.0 - want }) - hour) / 360.985647
+    }
+    .Some(m)
+}
+
+priv fn day_at(days: i64, lat: f64, lon: f64, zone: i64) -> Day {
+    let at: f64 = days.to_f64()
+    // The transit nearest local noon by the clock, so the date is right on both sides of the date line.
+    let m: f64 = 0.5 - zone.to_f64() / 86400.0
+    for _ in 0..3 {
+        let s: Sun = sun_at(at + m)
+        m -= near_zero(s.sidereal + lon - s.ra) / 360.985647
+    }
+    Day { days: at, lat, lon, noon: m, decl: sun_at(at + m).decl }
+}
+
+/// Seconds since 1970, rounded to a whole minute.
+priv fn stamp(days: i64, frac: f64) -> i64 {
+    let minutes: i64 = std.f64.floor(frac * 1440.0 + 0.5).to_i64()
+    days * DAY + minutes * 60
+}
+
+/// The share of the night that Fajr and Isha may take when twilight never ends.
+priv fn night_share(lat: f64, angle: f64) -> f64 {
+    if std.f64.abs(lat) > 48.0 { angle / 60.0 } else { 0.5 }
+}
+
+/// Prayer times for the civil date `days` (days since 1970-01-01) at `place`.
+/// `zone` is the clock's offset from UTC in seconds. Always six ordered times: where the sun does
+/// not rise or set at all, the nearest latitude where it does is used instead.
+pub fn times(days: i64, place: azkar.core.Place, rules: Rules, zone: i64) -> Times {
+    let lon: f64 = place.lon
+    let lat: f64 = place.lat
+    let n: u64 = if rules.method < METHODS.len() { rules.method } else { 0 }
+    let fajr_angle: f64 = METHODS[n].fajr_angle
+    let isha_angle: f64 = METHODS[n].isha_angle
+    let isha_minutes: i64 = if rules.ramadan { METHODS[n].isha_ramadan_minutes } else { METHODS[n].isha_minutes }
+    loop (use_lat: f64 = lat) {
+        let d: Day = day_at(days, use_lat, lon, zone)
+        let rise: Option<f64> = crossing(d, -0.8333, false)
+        let set: Option<f64> = crossing(d, -0.8333, true)
+        let up: f64 = rise ?? 9.0
+        let down: f64 = set ?? 9.0
+        // An hour of day and an hour of night at least, or the times would fall on top of each other.
+        // The noon sun must also stand clear of the horizon, or Asr has no shadow to measure.
+        if up > 8.0 || down > 8.0 || down - up < 0.045 || down - up > 0.955 || std.f64.abs(use_lat - d.decl) > 88.5 {
+            continue(if use_lat > 0.0 { use_lat - 0.5 } else { use_lat + 0.5 })
+        }
+        let night: f64 = 1.0 - (down - up)
+        let fajr_limit: f64 = up - night * night_share(use_lat, fajr_angle)
+        let fajr_sun: f64 = crossing(d, -fajr_angle, false) ?? -9.0
+        let fajr: f64 = if fajr_sun < fajr_limit { fajr_limit } else { fajr_sun }
+        let isha: f64 = if isha_minutes > 0 {
+            // Where the night is shorter than that, half of it.
+            let wait: f64 = isha_minutes.to_f64() / 1440.0
+            down + (if wait > night / 2.0 { night / 2.0 } else { wait })
+        } else {
+            let limit: f64 = down + night * night_share(use_lat, isha_angle)
+            let sun: f64 = crossing(d, -isha_angle, true) ?? 9.0
+            if sun > limit { limit } else { sun }
+        }
+        let shadow: f64 = if rules.hanafi { 2.0 } else { 1.0 }
+        let asr_altitude: f64 = std.f64.atan(1.0 / (shadow + std.f64.tan(std.f64.abs(use_lat - d.decl) * DEG))) / DEG
+        let noon: f64 = d.noon
+        let asr: f64 = crossing(d, asr_altitude, true) ?? (noon + (down - noon) * 0.6)
+        let o: [i64; 6] = rules.offsets
+        break Times { at: [
+            stamp(days, fajr) + o[0] * 60,
+            stamp(days, up) + o[1] * 60,
+            stamp(days, noon) + (o[2] + METHODS[n].dhuhr_minutes) * 60,
+            stamp(days, asr) + o[3] * 60,
+            stamp(days, down) + o[4] * 60,
+            stamp(days, isha) + o[5] * 60,
+        ] }
+    }
+}
+
+@derive(Copy) pub struct Next { prayer: u8, at: i64, previous: i64 }
+
+/// The next prayer strictly after `now`; sunrise is not a prayer. `days` is today's civil date.
+pub fn next(yesterday: Times, today: Times, tomorrow: Times, now: i64) -> Next {
+    let last: i64 = 0
+    for t in [yesterday, today, tomorrow] {
+        for i: u8 in 0u8..6u8 {
+            if i == SUNRISE { continue }
+            let at: i64 = t.at[i.to_u64()]
+            if at > now { return Next { prayer: i, at, previous: last } }
+            last = at
+        }
+    }
+    Next { prayer: FAJR, at: tomorrow.at[0] + DAY, previous: last }
+}
+
+pub const KAABA_LAT: f64 = 21.4225241
+pub const KAABA_LON: f64 = 39.8261818
+
+/// Bearing to the Kaaba in degrees clockwise from true north, along the great circle.
+pub fn qibla(place: azkar.core.Place) -> f64 {
+    let lat: f64 = place.lat
+    let lon: f64 = place.lon
+    let dl: f64 = KAABA_LON - lon
+    let y: f64 = sin_d(dl)
+    let x: f64 = cos_d(lat) * std.f64.tan(KAABA_LAT * DEG) - sin_d(lat) * cos_d(dl)
+    wrap_deg(std.f64.atan2(y, x) / DEG)
+}
+
+/// Great-circle distance to the Kaaba in kilometres.
+pub fn kaaba_km(place: azkar.core.Place) -> f64 {
+    let lat: f64 = place.lat
+    let lon: f64 = place.lon
+    let a: f64 = sin_d((KAABA_LAT - lat) / 2.0)
+    let b: f64 = sin_d((KAABA_LON - lon) / 2.0)
+    let h: f64 = a * a + cos_d(lat) * cos_d(KAABA_LAT) * b * b
+    2.0 * 6371.0 * std.f64.asin(std.f64.sqrt(if h > 1.0 { 1.0 } else { h }))
+}

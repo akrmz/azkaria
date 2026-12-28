@@ -1,0 +1,59 @@
+namespace azkar.quran
+
+priv fn book() -> Book needs { std.sys.Fs } {
+    open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? "")
+}
+
+test "all 6236 verses and their tafsir are there, unchanged" {
+    provide { std.sys.Host } {
+        let b: Book = book()
+        assert b.verses.len() == VERSES && b.tafsir.len() == VERSES
+        assert b.verses[0] == BASMALA && b.verses[1235 - 0].starts_with(BASMALA) == false
+        let raw: str = std.sys.Fs.read_text("assets/quran/quran.txt")?
+        for i in 0..VERSES {
+            let p: (u64, u64) = place(i)
+            assert verse(p.0, p.1) == Option.Some(i)
+            if i % 97 == 0 { assert raw.contains("\n${p.0}|${p.1}|${b.verses[i]}\n") }
+            assert b.text(i).len() > 0 && b.tafsir[i].len() > 0
+            // Nothing is lost for the screen but the quarter sign, a space before a pause mark, and the basmala.
+            if p.1 == 1 && p.0 != 1 && p.0 != 9 { assert b.verses[i].starts_with("$BASMALA ") && !b.text(i).starts_with(BASMALA) }
+        }
+    }
+}
+
+test "pages, juz and surahs lead to each other" {
+    let seen: u64 = 0
+    for p: i64 in 1i64..605i64 {
+        let r: (u64, u64) = on_page(p)
+        assert r.0 == seen && r.1 > r.0 && page_of(r.0) == p && page_of(r.1 - 1) == p
+        assert juz_of(r.0) >= azkar.tools.juz_of(p) - 1 && juz_of(r.0) <= azkar.tools.juz_of(p)
+        seen = r.1
+    }
+    assert seen == VERSES && on_page(0).0 == 0 && on_page(9999).1 == VERSES
+    for s in 0..114 { assert page_of(verse(s + 1, 1) ?? 0) == azkar.content.SURAHS[s].page.to_i64() }
+    assert title(verse(2, 255) ?? 0) == "سورة البقرة، الآية ٢٥٥" && verse(2, 287) is .None && verse(115, 1) is .None
+    assert is_sajda(verse(32, 15) ?? 0) && !is_sajda(0)
+}
+
+test "a damaged or missing file gives nothing rather than wrong verses" {
+    provide { std.sys.Host } {
+        let raw: str = std.sys.Fs.read_text("assets/quran/quran.txt")?
+        assert open("", "").verses.len() == 0 && open(raw, "").verses.len() == VERSES && open(raw, "").tafsir.len() == 0
+        assert open(raw.replace("\n2|255|", "\n2|256|"), "").verses.len() == 0
+        assert open(raw[0..raw.floor_char_boundary(raw.len() / 2)], "").verses.len() == 0
+    }
+}
+
+test "searching finds pages, surahs, ayahs and words" {
+    provide { std.sys.Host } {
+        let b: Book = book()
+        assert b.search("٣٠", 40).0 == [Found.Page(30), Found.Juz(30), Found.Surah(29)]
+        assert b.search("البقرة 255", 40).0 == [Found.Verse(verse(2, 255) ?? 0)]
+        assert b.search("سورة الكهف", 40).0[0] == Found.Surah(17) && b.search("كهف", 40).0[0] == Found.Surah(17)
+        let kursi: (Vec<Found>, u64) = b.search("الله لا اله الا هو الحي القيوم", 40)
+        assert kursi.1 == 2 && kursi.0.contains(Found.Verse(verse(2, 255) ?? 0))
+        let many: (Vec<Found>, u64) = b.search("الرحمن", 40)
+        assert many.1 > 100 && many.0.len() == 40
+        assert b.search("", 40).0.len() == 0 && b.search("xyzzy", 40).0.len() == 0 && b.search("9999", 40).0.len() == 0
+    }
+}

@@ -1,0 +1,203 @@
+/// What the app needs from the desktop, as services: the real Windows ones and silent ones for tests.
+namespace azkar.host
+
+pub const SHOW: u32 = 1
+pub const TICK: u32 = 2
+pub const SOUND_ENDED: u32 = 3
+pub const END_SESSION: u32 = 4
+/// The global shortcut for the floating pill.
+pub const PILL: u32 = 5
+/// A download has moved on: see `Net.state`.
+pub const FETCHED: u32 = 6
+/// The setup program asks the app to end.
+pub const QUIT: u32 = 7
+/// Menu commands arrive as `MENU + id`.
+pub const MENU: u32 = 100
+
+@derive(Copy, Eq) pub enum Presence { Here, Busy, Away }
+@derive(Copy) pub struct Area { x: f64, y: f64, w: f64, h: f64 }
+
+pub service AudioPlayer {
+    /// Ends whatever plays and starts `path`; false when the file cannot be played.
+    fn play(path: str, volume: u64, fade_ms: u64) -> bool
+    fn stop()
+    fn set_volume(volume: u64)
+    /// Holds the sound where it is, or lets it go on; false when there is none.
+    fn hold(on: bool) -> bool
+}
+
+@derive(Copy, Eq) pub enum Fetching { Idle, Running, Done, Failed, Cancelled }
+@derive(Copy, Eq) pub enum Trouble { None, Connection, Answer, Disk }
+@derive(Copy) pub struct Fetch { state: Fetching = .Idle, done: u64 = 0, total: u64 = 0, bytes: u64 = 0, size: u64 = 0, trouble: Trouble = .None }
+
+/// Downloads, only when the user asks for one or has left the check for updates on.
+pub service Net {
+    /// Starts on lines of `url<TAB>path`; false when another list is under way.
+    fn fetch(list: str) -> bool
+    fn state() -> Fetch
+    fn cancel()
+    /// A file's SHA-256 in small hex digits; empty when it cannot be read.
+    fn digest(path: str) -> str
+}
+
+pub service Notifier { fn notify(title: str, body: str) }
+
+pub service Desktop {
+    /// The next command from the tray, the menu or Windows itself; 0 when there is none.
+    fn poll() -> u32
+    fn set_tip(text: str)
+    fn set_menu(lines: str)
+    fn presence() -> Presence
+    fn autostart() -> bool
+    fn set_autostart(on: bool) -> bool
+    fn pick_sound() -> Option<str>
+    /// Where to save a backup, or which one to open.
+    fn pick_backup(save: bool) -> Option<str>
+    /// Seconds from UTC in a Windows time zone at that moment; an empty name is this computer's zone.
+    fn zone_at(name: str, at: i64) -> Option<i64>
+    /// Puts text on the clipboard.
+    fn copy(text: str) -> bool
+    fn work_area() -> Area
+    /// Brings the app's window with this title in front.
+    fn front(title: str)
+    /// The pointer rests on the app's window with this title.
+    fn over(title: str) -> bool
+    /// Lets the user drag the window under the pointer; where it was left.
+    fn drag() -> Option<(i64, i64)>
+    /// Opens a web page in the user's browser.
+    fn browse(url: str)
+    /// Starts a downloaded setup program, which waits for this app to end, updates it and starts it again.
+    fn install(setup: str, hidden: bool) -> bool
+}
+
+pub extern service Win32 {
+    fn open() -> u32 = "az_open";
+    fn close() = "az_close";
+    fn poll() -> u32 = "az_poll";
+    fn tip(text: [u8]) = "az_tip";
+    fn menu(text: [u8]) = "az_menu";
+    fn notify(title: [u8], body: [u8]) = "az_notify";
+    fn presence() -> u32 = "az_presence";
+    fn autostart() -> u32 = "az_autostart";
+    fn set_autostart(on: u32) -> u32 = "az_set_autostart";
+    fn play(path: [u8], volume: u32, fade_ms: u32) -> u32 = "az_play";
+    fn volume(volume: u32) = "az_volume";
+    fn stop() = "az_stop";
+    fn hold(on: u32) -> u32 = "az_hold";
+    fn adopt(from: [u8], to: [u8]) -> u32 = "az_adopt";
+    fn browse(url: [u8]) = "az_browse";
+    fn install(setup: [u8], hidden: u32) -> u32 = "az_install";
+    fn fetch(list: [u8]) -> u32 = "az_fetch";
+    fn fetch_state(mut out: [i64]) = "az_fetch_state";
+    fn fetch_cancel() = "az_fetch_cancel";
+    fn sha256(path: [u8], mut out: [u8]) -> u32 = "az_sha256";
+    fn pick(kind: u32, mut out: [u8]) -> u32 = "az_pick";
+    fn zone(name: [u8], at: i64, mut out: [i32]) -> u32 = "az_zone";
+    fn copy(text: [u8]) -> u32 = "az_copy";
+    fn work_area(mut out: [i32]) = "az_work_area";
+    fn front(title: [u8]) = "az_front";
+    fn drag(mut out: [i32]) -> u32 = "az_drag";
+    fn over(title: [u8]) -> u32 = "az_over";
+}
+
+pub layer AudioPlayer.Win32: AudioPlayer needs { Win32 } {
+    fn play(path: str, volume: u64, fade_ms: u64) -> bool { Win32.play(std.bytes.of_str(path), volume.to_u32(), fade_ms.to_u32()) == 1 }
+    fn stop() { Win32.stop() }
+    fn set_volume(volume: u64) { Win32.volume(volume.to_u32()) }
+    fn hold(on: bool) -> bool { Win32.hold(if on { 1u32 } else { 0u32 }) == 1 }
+}
+
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+pub layer Net.Win32: Net needs { Win32 } {
+    fn fetch(list: str) -> bool { Win32.fetch(std.bytes.of_str(list)) == 1 }
+    fn state() -> Fetch {
+        let r: [i64; 6] = [0, 0, 0, 0, 0, 0]
+        Win32.fetch_state(mut r)
+        let state: Fetching = match r[0] { 1 => .Running, 2 => .Done, 3 => .Failed, 4 => .Cancelled, _ => .Idle }
+        let trouble: Trouble = match r[5] { 1 => .Connection, 2 => .Answer, 3 => .Disk, _ => .None }
+        Fetch { state, done: r[1].to_u64(), total: r[2].to_u64(), bytes: r[3].to_u64(), size: r[4].to_u64(), trouble }
+    }
+    fn cancel() { Win32.fetch_cancel() }
+    fn digest(path: str) -> str {
+        let r: [u8; 32] = [0; 32]
+        if Win32.sha256(std.bytes.of_str(path), mut r) == 0 { return "" }
+        let out: str = ""
+        for x in r { out.push(HEX[(x / 16).to_u64()]); out.push(HEX[(x % 16).to_u64()]) }
+        out
+    }
+}
+
+pub layer Notifier.Win32: Notifier needs { Win32 } {
+    fn notify(title: str, body: str) { Win32.notify(std.bytes.of_str(title), std.bytes.of_str(body)) }
+}
+
+priv fn picked(kind: u32) -> Option<str> needs { Win32 } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let n: u32 = Win32.pick(kind, mut out)
+    if n == 0 { return .None }
+    .Some(std.bytes.to_str(out.view_of()[0..n.to_u64()]) ?? "")
+}
+
+pub layer Desktop.Win32: Desktop needs { Win32 } {
+    fn poll() -> u32 { Win32.poll() }
+    fn set_tip(text: str) { Win32.tip(std.bytes.of_str(text)) }
+    fn set_menu(lines: str) { Win32.menu(std.bytes.of_str(lines)) }
+    fn presence() -> Presence { match Win32.presence() { 1 => .Busy, 2 => .Away, _ => .Here } }
+    fn autostart() -> bool { Win32.autostart() == 1 }
+    fn set_autostart(on: bool) -> bool { Win32.set_autostart(if on { 1u32 } else { 0u32 }) == 1 }
+    fn pick_sound() -> Option<str> { picked(0) }
+    fn pick_backup(save: bool) -> Option<str> { picked(if save { 2u32 } else { 1u32 }) }
+    fn zone_at(name: str, at: i64) -> Option<i64> {
+        let r: [i32; 1] = [0]
+        if Win32.zone(std.bytes.of_str(name), at, mut r) == 1 { .Some(r[0].to_i64()) } else { .None }
+    }
+    fn copy(text: str) -> bool { Win32.copy(std.bytes.of_str(text)) == 1 }
+    fn work_area() -> Area {
+        let r: [i32; 4] = [0, 0, 1280, 720]
+        Win32.work_area(mut r)
+        Area { x: r[0].to_f64(), y: r[1].to_f64(), w: r[2].to_f64(), h: r[3].to_f64() }
+    }
+    fn front(title: str) { Win32.front(std.bytes.of_str(title)) }
+    fn over(title: str) -> bool { Win32.over(std.bytes.of_str(title)) == 1 }
+    fn drag() -> Option<(i64, i64)> {
+        let r: [i32; 2] = [0, 0]
+        if Win32.drag(mut r) == 0 { return .None }
+        .Some((r[0].to_i64(), r[1].to_i64()))
+    }
+    fn browse(url: str) { Win32.browse(std.bytes.of_str(url)) }
+    fn install(setup: str, hidden: bool) -> bool { Win32.install(std.bytes.of_str(setup), if hidden { 1u32 } else { 0u32 }) == 1 }
+}
+
+pub layer AudioPlayer.Silent: AudioPlayer {
+    fn play(path: str, volume: u64, fade_ms: u64) -> bool { true }
+    fn stop() {}
+    fn set_volume(volume: u64) {}
+    fn hold(on: bool) -> bool { true }
+}
+/// A computer without the internet.
+pub layer Net.Silent: Net {
+    fn fetch(list: str) -> bool { false }
+    fn state() -> Fetch { Fetch {} }
+    fn cancel() {}
+    fn digest(path: str) -> str { "" }
+}
+pub layer Notifier.Silent: Notifier { fn notify(title: str, body: str) {} }
+pub layer Desktop.Silent: Desktop {
+    fn poll() -> u32 { 0 }
+    fn set_tip(text: str) {}
+    fn set_menu(lines: str) {}
+    fn presence() -> Presence { .Here }
+    fn autostart() -> bool { false }
+    fn set_autostart(on: bool) -> bool { true }
+    fn pick_sound() -> Option<str> { .None }
+    fn pick_backup(save: bool) -> Option<str> { .None }
+    fn zone_at(name: str, at: i64) -> Option<i64> { .None }
+    fn copy(text: str) -> bool { true }
+    fn work_area() -> Area { Area { x: 0.0, y: 0.0, w: 1920.0, h: 1040.0 } }
+    fn front(title: str) {}
+    fn over(title: str) -> bool { false }
+    fn drag() -> Option<(i64, i64)> { .None }
+    fn browse(url: str) {}
+    fn install(setup: str, hidden: bool) -> bool { false }
+}

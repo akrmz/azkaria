@@ -1,0 +1,8 @@
+The whole Quran text in this app (assets/quran/quran.txt) and its daily verses come, unchanged, from the Tanzil Quran Text (Simple).
+
+  Tanzil Quran Text
+  Copyright (C) 2007-2021 Tanzil Project
+  License: Creative Commons Attribution 3.0
+
+Source and updates: https://tanzil.net
+Terms: https://tanzil.net/docs/text_license

@@ -1,0 +1,314 @@
+/// Colours, type and the small controls every page is built from.
+namespace azkar.view
+
+/// What a window can send: a message to the app, or text typed into one of its fields.
+pub enum Ev { Do(azkar.app.Msg), Type { field: u64, text: str } }
+
+pub const NASKH: u8 = 16u8
+pub const UI: u8 = 17u8
+pub const BOLD: u8 = 18u8
+pub const NASKH_BOLD: u8 = 19u8
+
+@derive(Copy) pub struct Look {
+    dark: bool
+    paper: ui.Color
+    side: ui.Color
+    card: ui.Color
+    raised: ui.Color
+    line: ui.Color
+    ink: ui.Color
+    soft: ui.Color
+    green: ui.Color
+    on_green: ui.Color
+    tint: ui.Color
+    gold: ui.Color
+}
+
+fn rgb(x: u32) -> ui.Color { ui.Color.from_rgb(x, 1.0) }
+
+pub fn look(dark: bool) -> Look {
+    if dark {
+        Look { dark, paper: rgb(0x0E1424), side: rgb(0x0A0F1C), card: rgb(0x172036), raised: rgb(0x212C47), line: rgb(0x2B3753), ink: rgb(0xF1E9D8), soft: rgb(0xA9B0C2), green: rgb(0x4FB592), on_green: rgb(0x07211A), tint: rgb(0x17362F), gold: rgb(0xDDBB7A) }
+    } else {
+        Look { dark, paper: rgb(0xF8F2E4), side: rgb(0xF1E8D3), card: rgb(0xFFFCF5), raised: rgb(0xF3EBD9), line: rgb(0xE4D9C0), ink: rgb(0x2B2418), soft: rgb(0x6F6450), green: rgb(0x0F6149), on_green: rgb(0xFFFBF0), tint: rgb(0xDFEBDD), gold: rgb(0x7E5510) }
+    }
+}
+
+pub fn App_look(a: azkar.app.App) -> Look {
+    let night: bool = a.now < a.today.at[1] || a.now >= a.today.at[4]
+    look(if a.s.theme == 0 { night } else { a.s.theme == 2 })
+}
+
+/// The sky from the edge the text sits on (right, darker) to the far edge, for each part of the day.
+const SKY: [(u32, u32); 6] = [
+    (0x1E2354, 0x8A6BA6), (0x8C6428, 0xEFCD88), (0x1B669C, 0x67B4D6), (0x8A4318, 0xDF9348), (0x5E2347, 0xE58A54), (0x0B1130, 0x2D3570),
+]
+
+/// Two sky colours, melting into the next part of the day over its last quarter.
+pub fn sky(a: azkar.app.App) -> (ui.Color, ui.Color) {
+    let p: u64 = a.phase()
+    let from: i64 = if p < 5 { a.today.at[p] } else { a.today.at[5] }
+    let to: i64 = if p < 5 { a.today.at[p + 1] } else { a.tomorrow.at[0] }
+    let t: f64 = if a.now < from { 0.0 } else { (a.now - from).to_f64() / (to - from + 1).to_f64() }
+    let k: f32 = if t < 0.75 { 0.0 } else { ((t - 0.75) * 4.0).to_f32() }
+    let q: u64 = (p + 1) % 6
+    (ui.Color.mix_srgb(rgb(SKY[p].0), rgb(SKY[q].0), k), ui.Color.mix_srgb(rgb(SKY[p].1), rgb(SKY[q].1), k))
+}
+
+pub fn txt(mut v: ui.View<Ev>, key: str, s: str, size: f32, face: u8, color: ui.Color) {
+    let st: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(size, face, .Right), color: .Some(color) })
+    v.text(key, s, st)
+}
+
+/// Running prose, with air between the lines.
+pub fn paragraph(mut v: ui.View<Ev>, key: str, s: str, size: f32, color: ui.Color) {
+    v.text(key, s, v.style(ui.Style { font: ui.Font { size_pt: size, face: UI, explicit_face: true, line_height: size * 1.85, trim_line_height: false, align: .Right }, color: .Some(color) }))
+}
+
+/// One line that is cut with an ellipsis instead of wrapping.
+pub fn line(mut v: ui.View<Ev>, key: str, s: str, size: f32, face: u8, color: ui.Color, align: ui.TextAlign = .Right) {
+    let st: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(color) })
+    v.text_box(key, s, .Fill, .Fixed(size * 1.7), st)
+}
+
+/// The text has Quranic pause marks.
+pub fn has_pause(s: str) -> bool { s.contains("ۚ") || s.contains("ۙ") || s.contains("ۗ") || s.contains("ۖ") || s.contains("ۛ") || s.contains("ۘ") }
+
+/// A paragraph in the naskh face with room for the vowel marks, and a little more where the text
+/// has Quranic pause marks, which stand above everything else.
+pub fn naskh(mut v: ui.View<Ev>, key: str, s: str, size: f32, color: ui.Color, align: ui.TextAlign = .Right, lead: f32 = 2.0) {
+    let lead: f32 = if has_pause(s) && lead < 2.4 { 2.4 } else { lead }
+    let st: ui.StyleId = v.style(ui.Style { font: ui.Font { size_pt: size, face: NASKH, explicit_face: true, line_height: size * lead, trim_line_height: false, align }, color: .Some(color) })
+    v.text(key, s, st)
+}
+
+pub fn card(l: Look, pad: f32 = 18.0) -> ui.Style {
+    ui.Style { bg: .Some(l.card), radius: 16.0, pad: ui.Insets.all(pad), border_w: 1.0, border: .Some(l.line), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: if l.dark { 0.25 } else { 0.06 } }
+}
+
+@derive(Copy, Eq) pub enum Tone { Main, Plain, Quiet, Chosen }
+
+pub fn button(mut v: ui.View<Ev>, l: Look, key: str, label: str, tone: Tone, msg: azkar.app.Msg, w: ui.Sizing = .Hug, size: f32 = 14.0) {
+    let main: bool = tone is .Main | .Chosen
+    let bg: ui.Color = if main { l.green } else if tone is .Quiet { ui.Color.with_alpha(l.raised, 0.0) } else { l.raised }
+    let over: ui.Color = ui.Color.mix_srgb(if tone is .Quiet { l.raised } else { bg }, l.ink, 0.08)
+    let st: ui.StyleId = v.style(ui.Style {
+        font: ui.Font.aligned(size, if main { BOLD } else { UI }, .Center), color: .Some(if main { l.on_green } else { l.ink }),
+        bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(ui.Color.mix_srgb(over, l.ink, 0.08)), radius: 10.0, pad: ui.Insets.xy(14.0, 6.0),
+    })
+    v.button_box(key, label, w, .Fixed(size + 22.0), st, .Do(msg))
+}
+
+/// A button that is only a picture; `label` is what a screen reader says.
+pub fn icon_button(mut v: ui.View<Ev>, l: Look, key: str, which: Icon, label: str, tone: Tone, msg: azkar.app.Msg, size: f32 = 36.0) {
+    let main: bool = tone is .Main | .Chosen
+    let bg: ui.Color = if main { l.green } else if tone is .Quiet { ui.Color.with_alpha(l.raised, 0.0) } else { l.raised }
+    let over: ui.Color = ui.Color.mix_srgb(if tone is .Quiet { l.raised } else { bg }, l.ink, 0.1)
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(over), radius: size / 2.0 }) }) { mut v =>
+        icon(mut v, "i", which, size * 0.5, if main { l.on_green } else { l.ink })
+        v.on_click(.Do(msg))
+        v.describe_click_label(label)
+    }
+}
+
+/// Choices side by side; the chosen one is filled.
+pub fn choices(mut v: ui.View<Ev>, l: Look, key: str, labels: [str], chosen: u64, pick: u64 -> azkar.app.Msg) {
+    let tray: ui.StyleId = v.style(ui.Style { bg: .Some(l.raised), radius: 12.0, pad: ui.Insets.all(3.0) })
+    v.row(key, ui.Box { w: .Hug, gap: 2.0, align: .Center, style: tray }) { mut v =>
+        for i in 0..labels.len() { button(mut v, l, labels[i], labels[i], if i == chosen { .Chosen } else { .Quiet }, pick(i), .Hug, 13.0) }
+    }
+}
+
+pub fn switch(mut v: ui.View<Ev>, l: Look, key: str, on: bool, msg: azkar.app.Msg) {
+    let track: ui.StyleId = v.style(ui.Style { bg: .Some(if on { l.green } else { l.line }), radius: 13.0, animate: true })
+    v.stack(key, ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: track }) { mut v =>
+        // On is at the left end: the control is mirrored like everything else.
+        let x: f32 = v.spring("knob", if on { 0.0 } else { 1.0 }, motion.SNAP)
+        v.canvas("dot", ui.Size { w: 46.0, h: 26.0 }) { mut c, _t =>
+            disc(mut c, 13.0 + 20.0 * x, 13.0, 9.5, if l.dark && !on { l.soft } else { rgb(0xFFFFFF) })
+        }
+        v.on_click(.Do(msg))
+    }
+}
+
+/// A labelled line of a form: words on the right, the control on the left.
+pub fn setting(mut v: ui.View<Ev>, l: Look, key: str, title: str, about: str, control: (mut ui.View<Ev>) -> ()) {
+    v.row(key, ui.Box { gap: 16.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+        v.col("w", ui.Box { gap: 1.0 }) { mut v =>
+            txt(mut v, "t", title, 14.5, UI, l.ink)
+            if about.len() > 0 { txt(mut v, "a", about, 13.0, UI, l.soft) }
+        }
+        control(mut v)
+    }
+}
+
+pub fn stepper(mut v: ui.View<Ev>, l: Look, key: str, value: str, less: azkar.app.Msg, more: azkar.app.Msg, w: f32 = 92.0) {
+    v.row(key, ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        button(mut v, l, "more", "+", .Plain, more, .Fixed(36.0), 16.0)
+        let st: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(14.0, BOLD, .Center), color: .Some(l.ink) })
+        v.text_box("n", value, .Fixed(w), .Fixed(24.0), st)
+        button(mut v, l, "less", "−", .Plain, less, .Fixed(36.0), 16.0)
+    }
+}
+
+pub fn field(mut v: ui.View<Ev>, l: Look, a: azkar.app.App, ix: u64, hint: str, w: ui.Sizing = .Fill, labelled: bool = true) {
+    let st: ui.StyleId = v.style(ui.Style { bg: .Some(l.raised), border_w: 1.0, border: .Some(l.line), radius: 10.0, pad: ui.Insets.xy(12.0, 6.0), color: .Some(if a.fields[ix].len() == 0 { l.soft } else { l.ink }), caret_ink: .Some(l.green), font: ui.Font.aligned(14.5, UI, .Right) })
+    v.col("field$ix", ui.Box { w, gap: 4.0 }) { mut v =>
+        if labelled { txt(mut v, "hint", hint, 13.0, UI, l.soft) }
+        v.field("in", if labelled { "" } else { hint }, a.fields[ix], ui.FieldSpec { h: .Fixed(38.0), style: st, font: .Some(ui.Font.aligned(14.5, UI, .Right)), follow_caret: true }) { move t => Ev.Type { field: ix, text: move t } }
+    }
+}
+
+pub fn heading(mut v: ui.View<Ev>, l: Look, key: str, s: str) { txt(mut v, key, s, 17.0, BOLD, l.ink) }
+
+// Drawing.
+
+pub fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+const PI: f32 = 3.1415927
+
+/// A filled circle: one stroke as wide as the disc itself.
+pub fn disc(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color) {
+    c.arc(pt(x, y), r / 2.0, 0.0, 2.0 * PI, ui.canvas.StrokeStyle { width: r, ink })
+}
+
+/// Edges two triangles share, drawn without softening so no seam shows between them.
+pub const AB: u32 = ui.engine.TRI_SHARP_AB
+pub const BC: u32 = ui.engine.TRI_SHARP_BC
+pub const CA: u32 = ui.engine.TRI_SHARP_CA
+
+pub fn quad(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, q: ui.canvas.Pt, r: ui.canvas.Pt, s: ui.canvas.Pt, ink: ui.Color) {
+    c.tri_solid(p, q, r, ink, CA)
+    c.tri_solid(p, r, s, ink, AB)
+}
+
+/// Light fading out from a centre.
+pub fn glow(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color, n: u64 = 20) {
+    let none: ui.Color = ui.Color.with_alpha(ink, 0.0)
+    for i in 0..n {
+        // Turned a little, so no shared edge runs exactly along the pixel grid.
+        let a0: f32 = 0.037 + 2.0 * PI * i.to_f32() / n.to_f32()
+        let a1: f32 = 0.037 + 2.0 * PI * (i + 1).to_f32() / n.to_f32()
+        c.tri(pt(x, y), pt(x + r * std.f32.cos(a0), y + r * std.f32.sin(a0)), pt(x + r * std.f32.cos(a1), y + r * std.f32.sin(a1)), ink, none, none, AB | BC | CA)
+    }
+}
+
+/// Progress from the top, running anticlockwise as Arabic reads.
+pub fn ring(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, width: f32, part: f32, ink: ui.Color, track: ui.Color) {
+    c.arc(pt(x, y), r, 0.0, 2.0 * PI, ui.canvas.StrokeStyle { width, ink: track })
+    let k: f32 = if part > 1.0 { 1.0 } else { part }
+    if k > 0.001 { c.arc(pt(x, y), r, -PI / 2.0 - 2.0 * PI * k, -PI / 2.0, ui.canvas.StrokeStyle { width, ink, caps: 0 }) }
+}
+
+/// An eight-pointed star, the building block of the geometric style.
+pub fn star8(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, turn: f32, st: ui.canvas.StrokeStyle) {
+    for k in 0..2 {
+        for i in 0..4 {
+            let a0: f32 = turn + PI / 4.0 * k.to_f32() + PI / 2.0 * i.to_f32()
+            let a1: f32 = a0 + PI / 2.0
+            c.line(pt(x + r * std.f32.cos(a0), y + r * std.f32.sin(a0)), pt(x + r * std.f32.cos(a1), y + r * std.f32.sin(a1)), st)
+        }
+    }
+}
+
+@derive(Copy, Eq) pub enum Icon { Home, Book, Clock, Calendar, Beads, Quran, Scale, Repeat, Star, Gear, Heart, HeartFull, Moon, Close, Play, Pause, Left, Right }
+
+pub fn icon(mut v: ui.View<Ev>, key: str, which: Icon, size: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
+        let k: f32 = size / 24.0
+        let s: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.7 * k, ink }
+        match which {
+            .Home => {
+                c.line(pt(3.0 * k, 11.0 * k), pt(12.0 * k, 4.0 * k), s)
+                c.line(pt(12.0 * k, 4.0 * k), pt(21.0 * k, 11.0 * k), s)
+                c.line(pt(5.5 * k, 10.0 * k), pt(5.5 * k, 20.0 * k), s)
+                c.line(pt(18.5 * k, 10.0 * k), pt(18.5 * k, 20.0 * k), s)
+                c.line(pt(5.0 * k, 20.0 * k), pt(19.0 * k, 20.0 * k), s)
+            },
+            .Book | .Quran => {
+                c.quad_bezier(pt(12.0 * k, 6.0 * k), pt(8.0 * k, 3.5 * k), pt(3.0 * k, 5.0 * k), s)
+                c.quad_bezier(pt(12.0 * k, 6.0 * k), pt(16.0 * k, 3.5 * k), pt(21.0 * k, 5.0 * k), s)
+                c.line(pt(3.0 * k, 5.0 * k), pt(3.0 * k, 18.0 * k), s)
+                c.line(pt(21.0 * k, 5.0 * k), pt(21.0 * k, 18.0 * k), s)
+                c.quad_bezier(pt(12.0 * k, 20.0 * k), pt(8.0 * k, 16.5 * k), pt(3.0 * k, 18.0 * k), s)
+                c.quad_bezier(pt(12.0 * k, 20.0 * k), pt(16.0 * k, 16.5 * k), pt(21.0 * k, 18.0 * k), s)
+                c.line(pt(12.0 * k, 6.0 * k), pt(12.0 * k, 20.0 * k), s)
+                if which is .Quran { star8(mut c, 7.3 * k, 11.5 * k, 2.6 * k, 0.0, ui.canvas.StrokeStyle { width: 1.1 * k, ink }) }
+            },
+            .Clock => {
+                c.arc(pt(12.0 * k, 12.0 * k), 8.5 * k, 0.0, 6.2832, s)
+                c.line(pt(12.0 * k, 12.0 * k), pt(12.0 * k, 7.0 * k), s)
+                c.line(pt(12.0 * k, 12.0 * k), pt(15.5 * k, 14.0 * k), s)
+            },
+            .Calendar => {
+                c.line(pt(4.0 * k, 6.0 * k), pt(20.0 * k, 6.0 * k), s)
+                c.line(pt(4.0 * k, 20.0 * k), pt(20.0 * k, 20.0 * k), s)
+                c.line(pt(4.0 * k, 6.0 * k), pt(4.0 * k, 20.0 * k), s)
+                c.line(pt(20.0 * k, 6.0 * k), pt(20.0 * k, 20.0 * k), s)
+                c.line(pt(4.0 * k, 10.5 * k), pt(20.0 * k, 10.5 * k), s)
+                c.line(pt(8.5 * k, 3.5 * k), pt(8.5 * k, 7.5 * k), s)
+                c.line(pt(15.5 * k, 3.5 * k), pt(15.5 * k, 7.5 * k), s)
+            },
+            .Beads => {
+                for i in 0..9 {
+                    let t: f32 = 0.9 + 6.2832 * i.to_f32() / 9.0
+                    disc(mut c, 12.0 * k + 7.5 * k * std.f32.sin(t), 10.5 * k - 7.5 * k * std.f32.cos(t), 1.9 * k, ink)
+                }
+                c.line(pt(12.0 * k, 18.0 * k), pt(12.0 * k, 22.5 * k), s)
+            },
+            .Scale => {
+                c.line(pt(12.0 * k, 4.0 * k), pt(12.0 * k, 20.0 * k), s)
+                c.line(pt(8.0 * k, 20.0 * k), pt(16.0 * k, 20.0 * k), s)
+                c.line(pt(4.5 * k, 7.0 * k), pt(19.5 * k, 7.0 * k), s)
+                c.arc(pt(5.5 * k, 12.5 * k), 3.2 * k, 0.0, 3.1416, s)
+                c.arc(pt(18.5 * k, 12.5 * k), 3.2 * k, 0.0, 3.1416, s)
+            },
+            .Repeat => {
+                c.arc(pt(12.0 * k, 12.0 * k), 8.0 * k, 0.6, 5.6, s)
+                c.line(pt(18.5 * k, 7.5 * k), pt(18.5 * k, 3.0 * k), s)
+                c.line(pt(18.5 * k, 7.5 * k), pt(14.0 * k, 7.5 * k), s)
+            },
+            .Star => star8(mut c, 12.0 * k, 12.0 * k, 9.0 * k, 0.0, s),
+            .Gear => {
+                c.arc(pt(12.0 * k, 12.0 * k), 3.2 * k, 0.0, 6.2832, s)
+                c.arc(pt(12.0 * k, 12.0 * k), 7.0 * k, 0.0, 6.2832, s)
+                for i in 0..8 {
+                    let t: f32 = 0.7854 * i.to_f32()
+                    c.line(pt(12.0 * k + 7.0 * k * std.f32.cos(t), 12.0 * k + 7.0 * k * std.f32.sin(t)), pt(12.0 * k + 9.6 * k * std.f32.cos(t), 12.0 * k + 9.6 * k * std.f32.sin(t)), ui.canvas.StrokeStyle { width: 2.6 * k, ink })
+                }
+            },
+            .Heart | .HeartFull => {
+                if which is .HeartFull {
+                    disc(mut c, 8.2 * k, 9.3 * k, 4.4 * k, ink)
+                    disc(mut c, 15.8 * k, 9.3 * k, 4.4 * k, ink)
+                    c.tri_solid(pt(4.3 * k, 11.3 * k), pt(19.7 * k, 11.3 * k), pt(12.0 * k, 20.0 * k), ink, 0)
+                    c.tri_solid(pt(8.0 * k, 9.0 * k), pt(16.0 * k, 9.0 * k), pt(12.0 * k, 16.0 * k), ink, 0)
+                }
+                c.arc(pt(8.2 * k, 9.3 * k), 4.2 * k, 2.6, 6.0, s)
+                c.arc(pt(15.8 * k, 9.3 * k), 4.2 * k, 3.4, 6.8, s)
+                c.line(pt(4.6 * k, 11.5 * k), pt(12.0 * k, 20.0 * k), s)
+                c.line(pt(19.4 * k, 11.5 * k), pt(12.0 * k, 20.0 * k), s)
+            },
+            .Moon => {
+                c.arc(pt(12.0 * k, 12.0 * k), 8.0 * k, 0.6, 4.6, s)
+                c.arc(pt(15.6 * k, 8.8 * k), 7.0 * k, 1.05, 3.95, s)
+            },
+            .Play => c.tri_solid(pt(7.0 * k, 4.5 * k), pt(20.0 * k, 12.0 * k), pt(7.0 * k, 19.5 * k), ink, 0),
+            .Pause => {
+                c.line(pt(8.5 * k, 5.5 * k), pt(8.5 * k, 18.5 * k), ui.canvas.StrokeStyle { width: 4.0 * k, ink })
+                c.line(pt(15.5 * k, 5.5 * k), pt(15.5 * k, 18.5 * k), ui.canvas.StrokeStyle { width: 4.0 * k, ink })
+            },
+            .Left => {
+                c.line(pt(15.0 * k, 5.0 * k), pt(8.0 * k, 12.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
+                c.line(pt(8.0 * k, 12.0 * k), pt(15.0 * k, 19.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
+            },
+            .Right => {
+                c.line(pt(9.0 * k, 5.0 * k), pt(16.0 * k, 12.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
+                c.line(pt(16.0 * k, 12.0 * k), pt(9.0 * k, 19.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
+            },
+            .Close => {
+                c.line(pt(6.0 * k, 6.0 * k), pt(18.0 * k, 18.0 * k), s)
+                c.line(pt(18.0 * k, 6.0 * k), pt(6.0 * k, 18.0 * k), s)
+            },
+        }
+    }
+}

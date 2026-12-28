@@ -1,0 +1,155 @@
+مكة المكرمة|السعودية|21.4225|39.8262|1|Arab Standard Time
+المدينة المنورة|السعودية|24.4672|39.6111|1|Arab Standard Time
+الرياض|السعودية|24.7136|46.6753|1|Arab Standard Time
+جدة|السعودية|21.4858|39.1925|1|Arab Standard Time
+الدمام|السعودية|26.4207|50.0888|1|Arab Standard Time
+الطائف|السعودية|21.2703|40.4158|1|Arab Standard Time
+تبوك|السعودية|28.3838|36.5550|1|Arab Standard Time
+أبها|السعودية|18.2164|42.5053|1|Arab Standard Time
+بريدة|السعودية|26.3260|43.9750|1|Arab Standard Time
+حائل|السعودية|27.5114|41.7208|1|Arab Standard Time
+القاهرة|مصر|30.0444|31.2357|0|Egypt Standard Time
+الإسكندرية|مصر|31.2001|29.9187|0|Egypt Standard Time
+الجيزة|مصر|30.0131|31.2089|0|Egypt Standard Time
+المنصورة|مصر|31.0409|31.3785|0|Egypt Standard Time
+طنطا|مصر|30.7865|31.0004|0|Egypt Standard Time
+الزقازيق|مصر|30.5877|31.5020|0|Egypt Standard Time
+بورسعيد|مصر|31.2653|32.3019|0|Egypt Standard Time
+السويس|مصر|29.9668|32.5498|0|Egypt Standard Time
+الإسماعيلية|مصر|30.5965|32.2715|0|Egypt Standard Time
+دمياط|مصر|31.4165|31.8133|0|Egypt Standard Time
+الفيوم|مصر|29.3084|30.8428|0|Egypt Standard Time
+بني سويف|مصر|29.0661|31.0994|0|Egypt Standard Time
+المنيا|مصر|28.0871|30.7618|0|Egypt Standard Time
+أسيوط|مصر|27.1783|31.1859|0|Egypt Standard Time
+سوهاج|مصر|26.5591|31.6957|0|Egypt Standard Time
+قنا|مصر|26.1551|32.7160|0|Egypt Standard Time
+الأقصر|مصر|25.6872|32.6396|0|Egypt Standard Time
+أسوان|مصر|24.0889|32.8998|0|Egypt Standard Time
+الغردقة|مصر|27.2579|33.8116|0|Egypt Standard Time
+مرسى مطروح|مصر|31.3543|27.2373|0|Egypt Standard Time
+القدس|فلسطين|31.7683|35.2137|0|West Bank Standard Time
+غزة|فلسطين|31.5017|34.4668|0|West Bank Standard Time
+الخليل|فلسطين|31.5326|35.0998|0|West Bank Standard Time
+نابلس|فلسطين|32.2211|35.2544|0|West Bank Standard Time
+رام الله|فلسطين|31.9038|35.2034|0|West Bank Standard Time
+عمّان|الأردن|31.9539|35.9106|2|Jordan Standard Time
+إربد|الأردن|32.5556|35.8500|2|Jordan Standard Time
+العقبة|الأردن|29.5321|35.0063|2|Jordan Standard Time
+دمشق|سوريا|33.5138|36.2765|0|Syria Standard Time
+حلب|سوريا|36.2021|37.1343|0|Syria Standard Time
+حمص|سوريا|34.7324|36.7137|0|Syria Standard Time
+اللاذقية|سوريا|35.5317|35.7901|0|Syria Standard Time
+بيروت|لبنان|33.8938|35.5018|0|Middle East Standard Time
+طرابلس|لبنان|34.4367|35.8497|0|Middle East Standard Time
+صيدا|لبنان|33.5571|35.3729|0|Middle East Standard Time
+بغداد|العراق|33.3152|44.3661|2|Arabic Standard Time
+البصرة|العراق|30.5085|47.7804|2|Arabic Standard Time
+الموصل|العراق|36.3489|43.1577|2|Arabic Standard Time
+أربيل|العراق|36.1911|44.0092|2|Arabic Standard Time
+النجف|العراق|32.0259|44.3462|2|Arabic Standard Time
+الكويت|الكويت|29.3759|47.9774|2|Arab Standard Time
+المنامة|البحرين|26.2285|50.5860|1|Arab Standard Time
+الدوحة|قطر|25.2854|51.5310|1|Arab Standard Time
+أبوظبي|الإمارات|24.4539|54.3773|2|Arabian Standard Time
+دبي|الإمارات|25.2048|55.2708|2|Arabian Standard Time
+الشارقة|الإمارات|25.3463|55.4209|2|Arabian Standard Time
+العين|الإمارات|24.1302|55.8023|2|Arabian Standard Time
+مسقط|عُمان|23.5880|58.3829|2|Arabian Standard Time
+صلالة|عُمان|17.0197|54.0897|2|Arabian Standard Time
+صنعاء|اليمن|15.3694|44.1910|1|Arab Standard Time
+عدن|اليمن|12.7855|45.0187|1|Arab Standard Time
+تعز|اليمن|13.5795|44.0209|1|Arab Standard Time
+الخرطوم|السودان|15.5007|32.5599|0|Sudan Standard Time
+أم درمان|السودان|15.6445|32.4777|0|Sudan Standard Time
+بورتسودان|السودان|19.6158|37.2164|0|Sudan Standard Time
+طرابلس الغرب|ليبيا|32.8872|13.1913|0|Libya Standard Time
+بنغازي|ليبيا|32.1167|20.0667|0|Libya Standard Time
+مصراتة|ليبيا|32.3754|15.0925|0|Libya Standard Time
+تونس|تونس|36.8065|10.1815|2|W. Central Africa Standard Time
+صفاقس|تونس|34.7406|10.7603|2|W. Central Africa Standard Time
+القيروان|تونس|35.6781|10.0963|2|W. Central Africa Standard Time
+الجزائر|الجزائر|36.7538|3.0588|2|W. Central Africa Standard Time
+وهران|الجزائر|35.6971|-0.6308|2|W. Central Africa Standard Time
+قسنطينة|الجزائر|36.3650|6.6147|2|W. Central Africa Standard Time
+الرباط|المغرب|34.0209|-6.8416|2|Morocco Standard Time
+الدار البيضاء|المغرب|33.5731|-7.5898|2|Morocco Standard Time
+فاس|المغرب|34.0181|-5.0078|2|Morocco Standard Time
+مراكش|المغرب|31.6295|-7.9811|2|Morocco Standard Time
+طنجة|المغرب|35.7595|-5.8340|2|Morocco Standard Time
+نواكشوط|موريتانيا|18.0735|-15.9582|2|Greenwich Standard Time
+مقديشو|الصومال|2.0469|45.3182|0|E. Africa Standard Time
+جيبوتي|جيبوتي|11.5721|43.1456|0|E. Africa Standard Time
+موروني|جزر القمر|-11.7172|43.2473|2|E. Africa Standard Time
+إسطنبول|تركيا|41.0082|28.9784|2|Turkey Standard Time
+أنقرة|تركيا|39.9334|32.8597|2|Turkey Standard Time
+قونية|تركيا|37.8746|32.4932|2|Turkey Standard Time
+باكو|أذربيجان|40.4093|49.8671|2|Azerbaijan Standard Time
+طشقند|أوزبكستان|41.2995|69.2401|2|West Asia Standard Time
+كابول|أفغانستان|34.5553|69.2075|4|Afghanistan Standard Time
+كراتشي|باكستان|24.8607|67.0011|4|Pakistan Standard Time
+لاهور|باكستان|31.5204|74.3587|4|Pakistan Standard Time
+إسلام آباد|باكستان|33.6844|73.0479|4|Pakistan Standard Time
+دلهي|الهند|28.6139|77.2090|4|India Standard Time
+مومباي|الهند|19.0760|72.8777|4|India Standard Time
+حيدر آباد|الهند|17.3850|78.4867|4|India Standard Time
+دكا|بنغلاديش|23.8103|90.4125|4|Bangladesh Standard Time
+كولومبو|سريلانكا|6.9271|79.8612|4|Sri Lanka Standard Time
+كوالالمبور|ماليزيا|3.1390|101.6869|2|Singapore Standard Time
+جاكرتا|إندونيسيا|-6.2088|106.8456|2|SE Asia Standard Time
+سورابايا|إندونيسيا|-7.2575|112.7521|2|SE Asia Standard Time
+سنغافورة|سنغافورة|1.3521|103.8198|2|Singapore Standard Time
+بندر سري بكاوان|بروناي|4.9031|114.9398|2|Singapore Standard Time
+بكين|الصين|39.9042|116.4074|2|China Standard Time
+طوكيو|اليابان|35.6762|139.6503|2|Tokyo Standard Time
+سيول|كوريا الجنوبية|37.5665|126.9780|2|Korea Standard Time
+لاغوس|نيجيريا|6.5244|3.3792|2|W. Central Africa Standard Time
+أبوجا|نيجيريا|9.0765|7.3986|2|W. Central Africa Standard Time
+كانو|نيجيريا|12.0022|8.5920|2|W. Central Africa Standard Time
+داكار|السنغال|14.7167|-17.4677|2|Greenwich Standard Time
+باماكو|مالي|12.6392|-8.0029|2|Greenwich Standard Time
+أديس أبابا|إثيوبيا|9.0300|38.7400|2|E. Africa Standard Time
+نيروبي|كينيا|-1.2921|36.8219|2|E. Africa Standard Time
+دار السلام|تنزانيا|-6.7924|39.2083|2|E. Africa Standard Time
+جوهانسبرغ|جنوب أفريقيا|-26.2041|28.0473|2|South Africa Standard Time
+كيب تاون|جنوب أفريقيا|-33.9249|18.4241|2|South Africa Standard Time
+لندن|المملكة المتحدة|51.5074|-0.1278|2|GMT Standard Time
+برمنغهام|المملكة المتحدة|52.4862|-1.8904|2|GMT Standard Time
+مانشستر|المملكة المتحدة|53.4808|-2.2426|2|GMT Standard Time
+باريس|فرنسا|48.8566|2.3522|2|Romance Standard Time
+مرسيليا|فرنسا|43.2965|5.3698|2|Romance Standard Time
+ليون|فرنسا|45.7640|4.8357|2|Romance Standard Time
+برلين|ألمانيا|52.5200|13.4050|2|W. Europe Standard Time
+فرانكفورت|ألمانيا|50.1109|8.6821|2|W. Europe Standard Time
+هامبورغ|ألمانيا|53.5511|9.9937|2|W. Europe Standard Time
+ميونخ|ألمانيا|48.1351|11.5820|2|W. Europe Standard Time
+بروكسل|بلجيكا|50.8503|4.3517|2|Romance Standard Time
+أمستردام|هولندا|52.3676|4.9041|2|W. Europe Standard Time
+فيينا|النمسا|48.2082|16.3738|2|W. Europe Standard Time
+جنيف|سويسرا|46.2044|6.1432|2|W. Europe Standard Time
+روما|إيطاليا|41.9028|12.4964|2|W. Europe Standard Time
+ميلانو|إيطاليا|45.4642|9.1900|2|W. Europe Standard Time
+مدريد|إسبانيا|40.4168|-3.7038|2|Romance Standard Time
+برشلونة|إسبانيا|41.3851|2.1734|2|Romance Standard Time
+أثينا|اليونان|37.9838|23.7275|2|GTB Standard Time
+سراييفو|البوسنة والهرسك|43.8563|18.4131|2|Central European Standard Time
+تيرانا|ألبانيا|41.3275|19.8187|2|Central Europe Standard Time
+كوبنهاغن|الدنمارك|55.6761|12.5683|2|Romance Standard Time
+ستوكهولم|السويد|59.3293|18.0686|2|W. Europe Standard Time
+أوسلو|النرويج|59.9139|10.7522|2|W. Europe Standard Time
+موسكو|روسيا|55.7558|37.6173|2|Russian Standard Time
+قازان|روسيا|55.7963|49.1088|2|Russian Standard Time
+نيويورك|الولايات المتحدة|40.7128|-74.0060|3|Eastern Standard Time
+واشنطن|الولايات المتحدة|38.9072|-77.0369|3|Eastern Standard Time
+شيكاغو|الولايات المتحدة|41.8781|-87.6298|3|Central Standard Time
+هيوستن|الولايات المتحدة|29.7604|-95.3698|3|Central Standard Time
+ديترويت|الولايات المتحدة|42.3314|-83.0458|3|Eastern Standard Time
+لوس أنجلوس|الولايات المتحدة|34.0522|-118.2437|3|Pacific Standard Time
+سان فرانسيسكو|الولايات المتحدة|37.7749|-122.4194|3|Pacific Standard Time
+تورونتو|كندا|43.6532|-79.3832|3|Eastern Standard Time
+مونتريال|كندا|45.5017|-73.5673|3|Eastern Standard Time
+فانكوفر|كندا|49.2827|-123.1207|3|Pacific Standard Time
+ساو باولو|البرازيل|-23.5505|-46.6333|2|E. South America Standard Time
+بوينس آيرس|الأرجنتين|-34.6037|-58.3816|2|Argentina Standard Time
+سيدني|أستراليا|-33.8688|151.2093|2|AUS Eastern Standard Time
+ملبورن|أستراليا|-37.8136|144.9631|2|AUS Eastern Standard Time

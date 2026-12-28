@@ -1,0 +1,147 @@
+/// Arabic text helpers: digits, clocks, and searching without vowel marks.
+namespace azkar.ar
+
+const DIGITS: [str; 10] = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+
+/// `text` with its ASCII digits written as Arabic-Indic ones.
+pub fn digits(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if c >= '0' && c <= '9' { out.push(DIGITS[(c - '0').to_u64()]) } else { out.push_char(c) }
+    }
+    out
+}
+
+pub fn num(n: u64) -> str { digits("$n") }
+
+/// `1234567` as `١٬٢٣٤٬٥٦٧`.
+pub fn grouped(n: u64) -> str {
+    let s: str = "$n"
+    let out: str = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push("٬") }
+        out.push(s[i..i + 1])
+    }
+    digits(out)
+}
+
+pub fn pad2(n: i64) -> str { if n < 10 { digits("0$n") } else { digits("$n") } }
+
+/// Seconds after local midnight as `٤:٣٢ ص`.
+pub fn clock(seconds: i64, hours24: bool = false) -> str {
+    let m: i64 = azkar.core.mod_floor(azkar.core.div_floor(seconds, 60), 1440)
+    let h: i64 = m / 60
+    if hours24 { return "${pad2(h)}:${pad2(m % 60)}" }
+    let h12: i64 = if h % 12 == 0 { 12 } else { h % 12 }
+    let half: str = if h < 12 { "ص" } else { "م" }
+    "${digits("$h12")}:${pad2(m % 60)} $half"
+}
+
+/// A countdown as `٠٢:١٥:٠٩`.
+pub fn countdown(seconds: i64) -> str {
+    let s: i64 = if seconds < 0 { 0 } else { seconds }
+    "${pad2(s / 3600)}:${pad2(s / 60 % 60)}:${pad2(s % 60)}"
+}
+
+/// Harakat, tanween, shadda, sukun, dagger alif and Quranic annotation signs.
+pub fn is_mark(c: u32) -> bool {
+    (c >= 0x64B && c <= 0x65F) || c == 0x670 || (c >= 0x6D6 && c <= 0x6ED && c != 0x6DD && c != 0x6DE && c != 0x6E9) || c == 0x640
+}
+
+pub fn strip_marks(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() { if !is_mark(c) { out.push_char(c) } }
+    out
+}
+
+/// The form two spellings share: no marks, one alif, `ة` as `ه`, `ى` as `ي`.
+pub fn fold(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if is_mark(c) { continue }
+        let k: u32 = match c {
+            0x622 | 0x623 | 0x625 | 0x671 => 0x627,
+            0x629 => 0x647,
+            0x649 => 0x64A,
+            0x624 => 0x648,
+            0x626 => 0x64A,
+            _ => c,
+        }
+        out.push_scalar(k)
+    }
+    out
+}
+
+pub fn matches(text: str, query: str) -> bool {
+    let q: str = fold(query.trim())
+    q.len() == 0 || fold(text).contains(q)
+}
+
+/// `n` with its counted noun in the right form: one, two, 3 to 10, 11 and over.
+pub fn counted(n: u64, one: str, two: str, few: str, many: str) -> str {
+    if n == 0 { return "${num(0)} $one" }
+    if n == 1 { return one.clone() }
+    if n == 2 { return two.clone() }
+    let r: u64 = n % 100
+    if r >= 3 && r <= 10 { return "${num(n)} $few" }
+    if r >= 11 { return "${num(n)} $many" }
+    "${num(n)} $one"
+}
+
+/// The number a person typed, in either set of digits; `.None` when it is not one.
+pub fn parse_num(text: str) -> Option<f64> {
+    let out: str = ""
+    for c in text.trim().chars() {
+        if c >= 0x660 && c <= 0x669 { out.push_u64((c - 0x660).to_u64()); continue }
+        if c == 0x66B { out.push("."); continue }
+        if c == 0x66C || c == ',' || c == ' ' { continue }
+        out.push_char(c)
+    }
+    if out.len() == 0 { return .None }
+    let v: f64 = std.num.parse_f64(out) ?? (0.0 / 0.0)
+    if v.is_nan() || std.f64.abs(v) > 1.0e15 { .None } else { .Some(v) }
+}
+
+test "digits, clocks and countdowns" {
+    assert digits("12:05") == "١٢:٠٥"
+    assert grouped(1234567) == "١٬٢٣٤٬٥٦٧" && grouped(12) == "١٢"
+    assert clock(0) == "١٢:٠٠ ص" && clock(43200) == "١٢:٠٠ م" && clock(16320) == "٤:٣٢ ص"
+    assert clock(75600, true) == "٢١:٠٠" && clock(-60) == "١١:٥٩ م"
+    assert countdown(8109) == "٠٢:١٥:٠٩" && countdown(-5) == "٠٠:٠٠:٠٠"
+}
+
+test "searching ignores vowels and spelling variants" {
+    assert strip_marks("الرَّحْمَٰنُ") == "الرحمن"
+    assert matches("أَسْتَغْفِرُ اللَّهَ", "استغفر") && matches("الصَّلَاة", "الصلاه")
+    assert matches("سبحان", "") && !matches("سبحان", "الحمد")
+}
+
+test "counted nouns agree" {
+    assert counted(1, "مرة", "مرتان", "مرات", "مرة") == "مرة"
+    assert counted(3, "مرة", "مرتان", "مرات", "مرة") == "٣ مرات"
+    assert counted(100, "مرة", "مرتان", "مرات", "مرة") == "١٠٠ مرة"
+}
+
+test "typed numbers are read in both digit sets and rubbish is refused" {
+    assert parse_num("١٢٫٥") == Option.Some(12.5) && parse_num(" 1,250 ") == Option.Some(1250.0)
+    assert parse_num("-31.2") == Option.Some(-31.2)
+    assert parse_num("") is .None && parse_num("abc") is .None && parse_num("1e400") is .None
+}
+
+/// Two plain digits, for dates that other programs read.
+pub fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A verse as it is drawn: the pause marks sit on the word before them, and the sign that starts a
+/// quarter of a part, which belongs to the page and not to the verse, is left out.
+pub fn mushaf(s: str) -> str { pauses(s.replace("۞ ", "")) }
+
+/// The pause marks moved onto the word before them.
+pub fn pauses(s: str) -> str {
+    let t: str = s.clone()
+    for m in ["ۖ", "ۗ", "ۘ", "ۙ", "ۚ", "ۛ", "ۜ"] { t = t.replace(" $m", m) }
+    t
+}
+
+test "pause marks join the word before them" {
+    assert mushaf("۞ وَمَا مِنْ دَابَّةٍ ۚ كُلٌّ") == "وَمَا مِنْ دَابَّةٍۚ كُلٌّ"
+}

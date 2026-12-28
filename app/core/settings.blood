@@ -1,0 +1,170 @@
+/// Everything the user can choose. Saved as JSON with an atomic write; a missing or damaged file
+/// means defaults, and `clean` pulls any out-of-range value back before it is used.
+namespace azkar.core
+
+@derive(std.Json, Eq) pub struct Settings {
+    place_name: str = "القاهرة"
+    lat: f64 = 30.0444
+    lon: f64 = 31.2357
+    method: u64 = 0
+    hanafi: bool = false
+    offsets: Vec<i64> = []
+    /// Clock times are the chosen city's own, not the computer's.
+    city_time: bool = true
+    hijri_adjust: i64 = 0
+    /// Minutes from the adhan to the iqamah, for the five prayers.
+    iqamah: Vec<i64> = []
+    /// 0 full adhan, 1 short takbeer, 2 silent card; for the five prayers.
+    adhan: Vec<u64> = []
+    /// File name in the `adhan` folder; empty for the built-in sound.
+    voice: str = ""
+    /// Another file for Fajr, whose adhan has words of its own; empty for the same as the others.
+    fajr: str = ""
+    /// Which bundled muezzin.
+    muezzin: u64 = 0
+    /// Fajr uses the same recording as the other prayers, not the bundled Fajr adhan.
+    fajr_same: bool = false
+    volume: u64 = 80
+    fade: bool = true
+    /// After a full adhan, a card with the dua for it.
+    after_adhan: bool = true
+    pre_minutes: i64 = 10
+    popup_minutes: i64 = 30
+    popup_corner: u64 = 0
+    popup_seconds: i64 = 20
+    /// 0 follows the sun, 1 parchment, 2 night.
+    theme: u64 = 0
+    /// 0 lantern, 1 crescent, 2 masjid, 3 none.
+    companion: u64 = 0
+    font_step: u64 = 2
+    marks: bool = true
+    hours24: bool = false
+    motion: bool = true
+    quiet_fullscreen: bool = true
+    remind_azkar: bool = true
+    remind_iqamah: bool = false
+    remind_kahf: bool = true
+    remind_fast: bool = true
+    remind_wird: bool = false
+    remind_sleep: bool = false
+    pill: bool = false
+    pill_x: i64 = -1
+    pill_y: i64 = -1
+    start_hidden: bool = false
+    muted: bool = false
+    welcomed: bool = false
+    /// The page of the mushaf last read, 1 to 604; 0 before the first time.
+    leaf: i64 = 0
+    /// The tafsir is shown under each verse.
+    tafsir: bool = false
+    /// Marked pages of the mushaf.
+    bookmarks: Vec<i64> = []
+    /// Which reciter, how loud, how many times each verse, and what comes after a surah.
+    reciter: u64 = 4
+    recite_volume: u64 = 80
+    repeat: u64 = 1
+    after_surah: u64 = 0
+    /// The mushaf shows the list of surahs beside the page, or nothing but the page.
+    side_list: bool = true
+    wide: bool = false
+    /// Looks for a newer version by itself, once a day.
+    updates: bool = true
+}
+
+/// How many bundled muezzins there are.
+pub const MUEZZINS: u64 = 6
+
+priv fn clamp(v: i64, lo: i64, hi: i64) -> i64 { if v < lo { lo } else if v > hi { hi } else { v } }
+priv fn at_most(v: u64, hi: u64, other: u64) -> u64 { if v > hi { other } else { v } }
+
+/// A file name only: a path could reach outside the folder.
+priv fn plain(name: str) -> str { if name.contains("/") || name.contains("\\") || name.contains("\"") { "" } else { name.clone() } }
+
+/// A list of exactly `n` values in `lo..=hi`, padded with `fill`.
+priv fn fitted(v: Vec<i64>, n: u64, fill: i64, lo: i64, hi: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..n { out.push(if i < v.len() { clamp(v[i], lo, hi) } else { fill }) }
+    out
+}
+
+/// Pages of the mushaf in order, each once.
+priv fn pages_of(v: Vec<i64>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for p in v { if p >= 1 && p <= 604 && !out.contains(p) && out.len() < 100 { out.push(p) } }
+    out.sort()
+    out
+}
+
+/// The settings with every value inside its allowed range.
+pub fn Settings.clean(s: Settings) -> Settings {
+    let here: bool = Place.parse(s.lat, s.lon) is .Some(_)
+    let modes: Vec<u64> = []
+    for i in 0..5 { modes.push(if i < s.adhan.len() { at_most(s.adhan[i], 2, 0) } else { 0 }) }
+    Settings {
+        lat: if here { s.lat } else { 30.0444 },
+        lon: if here { s.lon } else { 31.2357 },
+        place_name: if here { s.place_name.clone() } else { "القاهرة" },
+        method: at_most(s.method, 4, 0),
+        offsets: fitted(s.offsets, 6, 0, -60, 60),
+        hijri_adjust: clamp(s.hijri_adjust, -2, 2),
+        iqamah: if s.iqamah.len() == 5 { fitted(s.iqamah, 5, 15, 1, 90) } else { [20, 15, 15, 10, 15] },
+        adhan: move modes,
+        voice: plain(s.voice),
+        fajr: plain(s.fajr),
+        muezzin: at_most(s.muezzin, MUEZZINS - 1, 0),
+        volume: at_most(s.volume, 100, 80),
+        pre_minutes: clamp(s.pre_minutes, 0, 60),
+        popup_minutes: if s.popup_minutes <= 0 { 0 } else { clamp(s.popup_minutes, 5, 240) },
+        popup_corner: at_most(s.popup_corner, 3, 0),
+        popup_seconds: clamp(s.popup_seconds, 5, 120),
+        theme: at_most(s.theme, 2, 0),
+        companion: at_most(s.companion, 3, 0),
+        font_step: at_most(s.font_step, 5, 2),
+        leaf: clamp(s.leaf, 0, 604),
+        bookmarks: pages_of(s.bookmarks),
+        reciter: at_most(s.reciter, azkar.recite.RECITERS.len() - 1, 4),
+        recite_volume: at_most(s.recite_volume, 100, 80),
+        repeat: if s.repeat < 1 || s.repeat > 10 { 1 } else { s.repeat },
+        after_surah: at_most(s.after_surah, 2, 0),
+        ..s
+    }
+}
+
+pub fn Settings.place(s: Settings) -> Place {
+    Place.parse(s.lat, s.lon) ?? Place { lat: Latitude(30.0444), lon: Longitude(31.2357) }
+}
+
+pub fn Settings.rules(s: Settings, ramadan: bool) -> azkar.prayer.Rules {
+    let o: [i64; 6] = [0, 0, 0, 0, 0, 0]
+    for i in 0..6 { if i < s.offsets.len() { o[i] = s.offsets[i] } }
+    azkar.prayer.Rules { method: s.method, hanafi: s.hanafi, offsets: o, ramadan }
+}
+
+pub fn Settings.encode(s: Settings) -> str { std.json.encode(s) }
+
+pub fn Settings.decode(text: str) -> Settings {
+    let s: Settings = std.json.decode<Settings>(text) ?? Settings {}
+    s.clean()
+}
+
+test "settings survive a round trip, and damage falls back to defaults" {
+    let s: Settings = Settings { place_name: "مكة المكرمة", lat: 21.4, lon: 39.8, volume: 35, ..Settings {} }.clean()
+    assert Settings.decode(s.encode()) == s
+    assert Settings.decode("") == Settings {}.clean() && Settings.decode("{\"volume\": ") == Settings {}.clean()
+}
+
+test "a settings file from another version keeps what it can" {
+    let s: Settings = Settings.decode("{\"volume\": 20, \"from_the_future\": [1, 2]}")
+    assert s.volume == 20 && s.pre_minutes == 10
+}
+
+test "the bells of older versions become the adhan" {
+    let s: Settings = Settings.decode("{\"tone\": 3, \"volume\": 40}")
+    assert s.muezzin == 0 && s.volume == 40
+}
+
+test "hostile values are pulled into range" {
+    let s: Settings = Settings { lat: 500.0, method: 77, volume: 9000, popup_minutes: 1, voice: "..\\..\\x.mp3", offsets: [900], muezzin: 40, leaf: 9999, bookmarks: [700, 5, 5, -1, 2], ..Settings {} }.clean()
+    assert s.lat == 30.0444 && s.method == 0 && s.volume == 80 && s.popup_minutes == 5 && s.voice == "" && s.offsets == [60, 0, 0, 0, 0, 0]
+    assert s.muezzin == 0 && s.leaf == 604 && s.bookmarks == [2, 5]
+}

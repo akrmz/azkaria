@@ -1,0 +1,31 @@
+Package {
+    name: "azkar"
+    version: "2.0.0"
+    entry: "azkar.main"
+    windows: Windows {
+        icon: "assets/azkar.ico"
+        product: "Azkaria"
+        description: "أذكاريا"
+        company: "Akram"
+        copyright: "MIT License, Akram"
+    }
+    /// The whole Windows adapter: app/platform/win32.c, and net.c for downloads.
+    ffi: Ffi {
+        symbols: ["az_*"]
+        windows: Link {
+            c_sources: ["platform/win32.c", "platform/net.c"]
+            // libvcruntime: the C runtime helpers are linked in, so the PC needs no Visual C++ package.
+            libs: ["libvcruntime", "user32", "shell32", "advapi32", "winmm", "comdlg32", "ole32", "winhttp", "bcrypt"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui.tokens" }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

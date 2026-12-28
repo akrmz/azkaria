@@ -1,0 +1,67 @@
+/// Reading the Quran in the app, and choosing between the muezzins.
+namespace azkar.app
+
+priv fn fresh() -> App { App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), 1789815600, 10800) }
+
+
+test "the mushaf opens where it was left, turns its pages and keeps marks" {
+    let a: App = fresh()
+    a.update(.Surah(17))
+    // Al-Kahf begins in the middle of its page.
+    assert a.page == .Mushaf && a.s.leaf == 293 && azkar.quran.place(a.leaf_from) == (18, 1) && a.leaf_from > azkar.quran.on_page(293).0
+    a.update(.Turn(1))
+    assert a.s.leaf == 294 && a.verse is .None
+    a.update(.Bookmark(294)); a.update(.Bookmark(3)); a.update(.Bookmark(294))
+    assert a.s.bookmarks == [3]
+    a.update(.Leaf(604)); a.update(.Turn(1))
+    assert a.s.leaf == 604
+    a.update(.Leaf(1)); a.update(.Turn(-1))
+    assert a.s.leaf == 1
+    a.update(.Verse(azkar.quran.verse(2, 255) ?? 0))
+    assert a.s.leaf == 42 && a.verse == Option.Some(261)
+    a.update(.Verse(999999))
+    assert a.s.leaf == 42
+    let back: azkar.core.Settings = azkar.core.Settings.decode(a.s.encode())
+    assert back.leaf == 42 && back.bookmarks == [3] && !back.tafsir
+    a.update(.QuranTab(3))
+    assert a.page == .Quran && a.quran_tab == 3
+}
+
+test "every daily verse opens itself in the mushaf" {
+    provide { std.sys.Host } {
+        let b: azkar.quran.Book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", "")
+        let odd: Vec<str> = []
+        for i in 0..azkar.content.AYAT.len() {
+            let own: str = azkar.ar.fold(azkar.ar.mushaf(azkar.content.AYAT[i].text)).replace("﴿", "").replace("﴾", "").trim().clone()
+            let there: str = azkar.ar.fold(b.text(azkar.content.AYAT_AT[i].to_u64()))
+            // A daily verse may be a part of its ayah, or run on into the next.
+            let k: u64 = own.find("\u{6DD}") ?? own.len()
+            if !there.contains(own[0..k].trim()) { odd.push("$i ${azkar.content.AYAT[i].place} | $own | $there") }
+        }
+        assert odd == []
+    }
+}
+
+test "listening to a muezzin twice stops it, and another takes its place" {
+    let a: App = fresh()
+    a.update(.TestSound(2))
+    assert a.hearing == 2
+    a.update(.TestSound(OUR_FAJR))
+    assert a.hearing == OUR_FAJR
+    a.update(.TestSound(OUR_FAJR))
+    assert a.hearing == NO_SOUND
+    a.update(.Set { knob: .Muezzin, to: 3 })
+    assert a.s.muezzin == 3 && a.s.voice == ""
+}
+
+test "each muezzin's files are there, and nothing in the sounds folder is not an adhan" {
+    provide { std.sys.Host } {
+        assert VOICES.len() == azkar.core.MUEZZINS
+        let names: Vec<str> = ["fajr"]
+        for x in VOICES { names.push(x.file.clone()) }
+        let want: Vec<str> = ["CREDITS.txt"]
+        for x in names { want.push("${x}_full.mp3"); want.push("${x}_short.mp3") }
+        for w in want { assert std.sys.Fs.exists("assets/sounds/$w")? }
+        assert (std.sys.Fs.list("assets/sounds")?).len() == want.len()
+    }
+}

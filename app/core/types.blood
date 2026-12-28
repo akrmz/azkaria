@@ -1,0 +1,41 @@
+/// Domain invariants. A value of one of these types has already been checked.
+namespace azkar.core
+
+pub type HijriYear = u32 where self >= 1 && self <= 9999
+pub type HijriMonth = u8 where self >= 1 && self <= 12
+pub type HijriDay = u8 where self >= 1 && self <= 30
+pub type Latitude = f64 where self >= -90.0 && self <= 90.0
+pub type Longitude = f64 where self >= -180.0 && self <= 180.0
+pub type Repeat = u32 where self >= 1
+
+@derive(Copy) pub struct Place { lat: Latitude, lon: Longitude }
+
+/// Coordinates typed by a person. `.None` when they are not on Earth.
+pub fn Place.parse(lat: f64, lon: f64) -> Option<Place> {
+    if lat.is_nan() || lon.is_nan() { return .None }
+    let .Some(la) = Latitude.check(lat) else { return .None }
+    let .Some(lo) = Longitude.check(lon) else { return .None }
+    .Some(Place { lat: la, lon: lo })
+}
+
+/// Floor division: `-1 / 60` is minute -1, not minute 0.
+pub fn div_floor(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
+}
+
+pub fn mod_floor(a: i64, b: i64) -> i64 { a - div_floor(a, b) * b }
+
+test "coordinates off the globe are refused" {
+    assert Place.parse(90.5, 0.0) is .None
+    assert Place.parse(0.0, -180.5) is .None
+    assert Place.parse(0.0 / 0.0, 0.0) is .None
+    assert Place.parse(-90.0, 180.0) is .Some(_)
+    assert Repeat.check(0) is .None
+    assert HijriMonth.check(13) is .None
+}
+
+test "floor division rounds down on both sides of zero" {
+    assert div_floor(-1, 60) == -1 && mod_floor(-1, 60) == 59
+    assert div_floor(120, 60) == 2 && mod_floor(120, 60) == 0
+}

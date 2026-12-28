@@ -1,0 +1,111 @@
+/// The windows of the app and the loop that drives them.
+namespace azkar.view
+
+@derive(Copy, Eq) pub enum Win { Main, Toast(u64), Pill }
+
+/// `first_w` by `first_h` is what the window opens with where the screen has room for it.
+pub struct Top { a: azkar.app.App, area: azkar.host.Area, dirty: bool = false, first_w: f64 = 1100.0, first_h: f64 = 760.0 }
+
+const GAP: f64 = 16.0
+
+pub fn frames(t: Top, mut sh: ui.app.Shell<Win, Ev>) {
+    let a: view azkar.app.App = t.a
+    if a.main_open {
+        // On small screens the window takes what there is.
+        let w: f64 = if t.area.w < t.first_w + 40.0 { t.area.w - 40.0 } else { t.first_w }
+        let h: f64 = if t.area.h < t.first_h + 40.0 { t.area.h - 40.0 } else { t.first_h }
+        sh.window_with(Win.Main, azkar.app.TITLE, ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size { w: w.to_f32(), h: h.to_f32() }, min: .Some(ui.app.Size { w: 880.0, h: 560.0 }), close: .Ask },
+            theme: if App_look(a).dark { .Dark } else { .Light },
+        })
+        sh.on_close(.Do(.HideMain))
+        sh.on_change { i => Ev.Do(.Focused(i.focused)) }
+    }
+    if !(a.toast is .None) {
+        let h: f64 = toast_h(a)
+        let left: bool = a.s.popup_corner == 0 || a.s.popup_corner == 3
+        let top: bool = a.s.popup_corner >= 2
+        let x: f64 = if left { t.area.x + GAP } else { t.area.x + t.area.w - TOAST_W - GAP }
+        let y: f64 = if top { t.area.y + GAP } else { t.area.y + t.area.h - h - GAP }
+        sh.window_with(Win.Toast(a.toast_seq), azkar.app.CARD, ui.app.WindowSpec {
+            kind: .FloatingPanel { size: ui.app.Size { w: TOAST_W.to_f32(), h: h.to_f32() }, origin: .Some(ui.app.Point { x: x.to_f32(), y: y.to_f32() }), focus: .NoKey, close: .Ask },
+        })
+        sh.on_close(.Do(.ToastClose))
+    }
+    if a.s.pill {
+        let there: bool = a.s.pill_x != -1 || a.s.pill_y != -1
+        let x: f64 = if there { a.s.pill_x.to_f64() } else { t.area.x + (t.area.w - PILL_W) / 2.0 }
+        let y: f64 = if there { a.s.pill_y.to_f64() } else { t.area.y + 10.0 }
+        sh.window_with(Win.Pill, "الشريط العائم", ui.app.WindowSpec {
+            kind: .FloatingPanel { size: ui.app.Size { w: PILL_W.to_f32(), h: PILL_H.to_f32() }, origin: .Some(ui.app.Point { x: x.to_f32(), y: y.to_f32() }), focus: .NoKey, close: .Ask },
+        })
+        sh.on_close(.Do(.Set { knob: .Pill, to: 0 }))
+    }
+    sh.every("tick", std.time.millis(a.tick_ms().to_i64()), .Do(.Tick))
+}
+
+pub fn draw(id: Win, t: Top, mut v: ui.View<Ev>) {
+    match id { .Main => main_view(t.a, mut v), .Toast(_) => toast_view(t.a, mut v), .Pill => pill_view(t.a, mut v) }
+}
+
+pub fn on(mut t: Top, move e: Ev, mut cmds: ui.Cmds<Ev>) {
+    match move e {
+        .Do(m) => t.a.update(m),
+        .Type { field, text } => t.a.typed(field, move text),
+    }
+    for l in t.a.later { cmds.after(std.time.millis(l.0.to_i64()), .Do(l.1)) }
+    t.a.later = []
+    t.dirty = true
+}
+
+pub fn fonts(mut r: ui.app.Runner<Win, Ev>, assets: str) needs { ui.WindowHost } {
+    let dir: str = std.path.join(assets, "fonts")
+    r.font(NASKH, std.path.join(dir, "Amiri-Regular.ttf"))
+    r.font(UI, std.path.join(dir, "IBMPlexSansArabic-Regular.ttf"))
+    r.font(BOLD, std.path.join(dir, "IBMPlexSansArabic-SemiBold.ttf"))
+    r.font(NASKH_BOLD, std.path.join(dir, "Amiri-Bold.ttf"))
+}
+
+priv fn seconds() -> (i64, i64) needs { std.sys.Clock } {
+    let t: std.time.Timestamp = std.sys.Clock.wall()
+    (azkar.core.div_floor(t.ns, 1000000000), std.sys.Clock.zone_offset(t) ?? 0)
+}
+
+/// Runs until the user quits.
+pub fn run(dirs: azkar.app.Dirs, hidden: bool) needs { ui.WindowHost, std.sys.Clock, azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+    let r: ui.app.Runner<Win, Ev> = ui.app.Runner.open<Win, Ev>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    fonts(mut r, dirs.assets)
+    let at: (i64, i64) = seconds()
+    let t: Top = Top { a: azkar.app.load(dirs, at.0, at.1), area: azkar.host.Desktop.work_area() }
+    t.a.autostart = azkar.host.Desktop.autostart()
+    // The folder may have been moved since: Windows must start this copy.
+    if t.a.autostart { let _ = azkar.host.Desktop.set_autostart(true) }
+    t.a.main_open = !hidden && !(t.a.s.start_hidden && t.a.s.welcomed)
+    let tip: str = ""
+    let menu: str = ""
+    while r.next(mut t, { t, mut sh => frames(t, mut sh) }, { id, t, mut v => draw(id, t, mut v) }, { mut t, move e, mut cmds => on(mut t, move e, mut cmds) }) {
+        loop {
+            let cmd: u32 = azkar.host.Desktop.poll()
+            if cmd == 0 { break }
+            t.a.update(.Host(cmd))
+            t.dirty = true
+        }
+        let now: (i64, i64) = seconds()
+        if now.0 == t.a.now && !t.dirty { continue }
+        let minute: bool = now.0 / 60 != t.a.now / 60
+        let cards: u64 = t.a.toast_seq
+        azkar.app.beat(mut t.a, dirs, now.0, now.1)
+        if t.a.toast_seq != cards { t.area = azkar.host.Desktop.work_area() }
+        if t.dirty || minute || t.a.main_open || !(t.a.toast is .None) { r.invalidate_all() }
+        t.dirty = false
+        if t.a.quitting { break }
+        let new_tip: str = t.a.tip()
+        if new_tip != tip { azkar.host.Desktop.set_tip(new_tip); tip = new_tip }
+        let new_menu: str = t.a.menu()
+        if new_menu != menu { azkar.host.Desktop.set_menu(new_menu); menu = new_menu }
+    }
+    azkar.host.AudioPlayer.stop()
+    azkar.app.flush(mut t.a)
+}

@@ -1,0 +1,91 @@
+/// The database on simulated disks: healthy, damaged, failing, and losing power.
+namespace azkar.store
+
+const HOME: str = "/data/azkar"
+
+test "a first run seeds the whole library and the presets" {
+    provide { std.sys.MemFs, Storage.Disk(HOME.clone()) } {
+        let s: Snapshot = Storage.load(20000)?
+        assert s.items.len() == azkar.content.ZIKR.len() && s.presets.len() == 8 && !s.repaired
+        assert s.items[0].text == azkar.content.ZIKR[0].text && s.items[0].cat == azkar.content.ZIKR[0].cat
+        assert s.khatmah.days == 30 && s.khatmah.start_day == 20000
+    }
+}
+
+test "every kind of change comes back after a restart" {
+    provide { std.sys.MemFs, Storage.Disk(HOME.clone()) } {
+        let _ = Storage.load(20000)?
+        Storage.save([
+            .Progress { day: 20000, zikr: 3, done: 2 }, .Progress { day: 20000, zikr: 3, done: 3 }, .Progress { day: 19999, zikr: 4, done: 1 },
+            .Finished { day: 20000, cat: 0 }, .Finished { day: 20000, cat: 0 }, .Finished { day: 19999, cat: 0 },
+            .Fav { zikr: 5, on: true }, .Fav { zikr: 5, on: true }, .Fav { zikr: 6, on: true }, .Fav { zikr: 6, on: false },
+            .Own(Item { id: OWN_IDS, cat: 9, repeat: 7, text: "دعائي 'الخاص'", source: "", virtue: "" }),
+            .PresetSet(Preset { id: 50, text: "ذكر", target: 1000 }), .Beads { day: 20000, preset: 50, today: 12, total: 40 }, .PresetRemove(1),
+            .Qadaa { kind: 5, left: 9 }, .Wird { day: 20000, pages: 20 },
+            .Khatmah(azkar.tools.Khatmah { start_day: 19990, days: 15, page: 33, done_count: 2 }),
+        ])?
+        let s: Snapshot = Storage.load(20000)?
+        assert s.marks.len() == 1 && s.marks[0].zikr == 3 && s.marks[0].done == 3
+        assert s.finished.len() == 2 && s.finished[0].0 == 20000
+        let liked: u64 = 0
+        for z in s.items { if z.fav { liked += 1; assert z.id == 5 } }
+        assert liked == 1 && s.items.len() == 143 && s.items[142].text == "دعائي 'الخاص'" && s.items[142].repeat == 7
+        assert s.presets.len() == 8 && s.presets[7].today == 12 && s.presets[7].total == 40 && s.presets[7].target == 1000
+        assert s.qadaa[5] == 9 && s.wird[0].1 == 20 && s.khatmah.page == 33 && s.khatmah.done_count == 2
+        // The next day starts clean but keeps the totals.
+        let next: Snapshot = Storage.load(20001)?
+        assert next.marks.len() == 0 && next.presets[7].today == 0 && next.presets[7].total == 40
+        Storage.save([.RemoveOwn(OWN_IDS), .RemoveOwn(3)])?
+        assert Storage.load(20001)?.items.len() == 142
+    }
+}
+
+test "a damaged database is set aside and replaced" {
+    provide { std.sys.MemFs, Storage.Disk(HOME.clone()) } {
+        std.sys.Fs.make_dir_all(HOME)?
+        std.sys.Fs.write_atomic("$HOME/azkar.db", std.bytes.of_str("this was never a database, but it is long enough to look at its header and more, more, more, more, more"))?
+        let s: Snapshot = Storage.load(20000)?
+        assert s.repaired && s.items.len() == 142
+        assert std.sys.Fs.exists("$HOME/azkar.db.damaged")?
+        assert !Storage.load(20000)?.repaired
+    }
+}
+
+test "notes round-trip, and a missing one is none" {
+    provide { std.sys.MemFs, Storage.Disk(HOME.clone()) } {
+        assert Storage.read_note("settings.json") is .None
+        Storage.write_note("settings.json", "{\"أ\": 1}")?
+        assert Storage.read_note("settings.json") == Option.Some("{\"أ\": 1}")
+    }
+}
+
+/// Saves tasbih totals 1..=n on a disk that fails and loses power at random points; whatever total is
+/// read afterwards must be one that was handed over, never older than the last save that succeeded.
+test "a failing disk and power cuts never lose a saved count or invent one" {
+    verify.property(seed: 0xD15C, trials: 40) { mut t =>
+        provide { std.sim.SimDisk(), std.sys.SimFs, Storage.Disk(HOME.clone()) } {
+            let ready: bool = try { Storage.load(20000)?; true } catch { Failed { .. } => false }
+            if !ready { return false }
+            let kept: i64 = 0
+            let sent: i64 = 0
+            let ok: bool = true
+            for round in 0..3 {
+                std.sim.Disk.faults_from(mut t, 60, 4000000)
+                for _ in 0..3 {
+                    sent += 1
+                    let saved: bool = try { Storage.save([.Beads { day: 20000, preset: 2, today: sent, total: sent }, .Qadaa { kind: 0, left: sent }])?; true } catch { Failed { .. } => false }
+                    if saved { kept = sent }
+                }
+                std.sim.Disk.crash_from(mut t)
+                std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1u64 << 40u64 })
+                let after: Option<Snapshot> = try { Option.Some(Storage.load(20000)?) } catch { Failed { .. } => .None }
+                let .Some(s) = after else { return false }
+                let total: i64 = -1
+                for p in s.presets { if p.id == 2 { total = p.total; if p.today != p.total { ok = false } } }
+                if s.repaired || total < kept || total > sent || s.qadaa[0] != total || s.items.len() != 142 { ok = false }
+                kept = total
+            }
+            ok
+        }
+    }
+}

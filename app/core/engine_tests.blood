@@ -1,0 +1,202 @@
+/// The adhan state machine, explored exhaustively and then over random real days.
+namespace azkar.engine
+
+@derive(Copy, Eq, Hash) priv enum Act { Pass, Sleep, SetBack, Mute, Snooze, Ended, Restart, Quiet, Crash }
+
+/// `counts` holds two bits per slot of `DAYS`: how often that adhan was announced (3 = three or more).
+@derive(Copy, Eq, Hash) priv struct World {
+    now: i64
+    e: Engine
+    disk: Fired
+    counts: u32
+    sounding: u8
+    overlap: bool
+    quiet: bool
+    backs: u8
+    restarts: u8
+}
+
+/// 0 the shipped engine; the others plant a bug the checks must catch.
+priv struct Clockwork { bug: u8 = 0 }
+
+/// Isha of one day, a reminder and the Fajr of the next across midnight, then Dhuhr.
+const DAYS: [Slot; 4] = [
+    Slot { day: 0, kind: 4, at: 600, until: 1950 },
+    Slot { day: 1, kind: 5, at: 1650, until: 1950 },
+    Slot { day: 1, kind: 0, at: 1950, until: 3000 },
+    Slot { day: 1, kind: 1, at: 3000, until: 4200 },
+]
+
+priv fn count_of(counts: u32, i: u64) -> u32 { (counts >> (i * 2).to_u32()) & 3 }
+
+priv fn play(mut w: World, fx: Vec<Effect>, bug: u8) {
+    for f in fx {
+        match f {
+            .Save => { if bug != 1 { w.disk = w.e.fired } },
+            .Announce { kind, at, .. } => {
+                for i in 0..4 {
+                    if DAYS[i].kind == kind && DAYS[i].at == at && count_of(w.counts, i) < 3 {
+                        let one: u32 = 1
+                        w.counts += one << (i * 2).to_u32()
+                    }
+                }
+            },
+            .Zikr => (),
+            .StopSound => { if bug != 2 { w.sounding = 0 } },
+            .StartSound(_) => {
+                if w.sounding > 0 { w.overlap = true }
+                w.sounding = 1
+            },
+        }
+    }
+}
+
+priv fn turn(mut w: World, bug: u8) {
+    let fx: Vec<Effect> = w.e.tick(w.now, DAYS, w.quiet && bug != 3)
+    if bug == 3 && w.quiet { return }
+    play(mut w, fx, bug)
+}
+
+impl verify.Model<World, Act> for Clockwork {
+    fn init(m: Clockwork, mut out: Vec<World>) {
+        out.push(World { now: 0, e: Engine {}, disk: Fired {}, counts: 0, sounding: 0, overlap: false, quiet: false, backs: 0, restarts: 0 })
+    }
+    fn actions(m: Clockwork, s: World, mut out: Vec<Act>) {
+        if s.now < 4500 { out.push(.Pass) }
+        if s.now < 3900 { out.push(.Sleep) }
+        if s.backs < 2 && s.now >= 600 { out.push(.SetBack) }
+        if s.sounding > 0 { out.push(.Ended) }
+        if s.e.audio is .Playing(_) { out.push(.Mute) }
+        if s.counts & 0b11110011 != 0 && s.e.snooze_at == 0 { out.push(.Snooze) }
+        if s.restarts < 2 { out.push(.Restart); out.push(.Crash) }
+        out.push(.Quiet)
+    }
+    fn step(m: Clockwork, s: World, a: Act) -> Option<World> {
+        let w: World = s
+        match a {
+            .Pass => { w.now += 150 },
+            .Sleep => { w.now += 750 },
+            .SetBack => { w.now -= 600; w.backs += 1 },
+            .Quiet => { w.quiet = !w.quiet },
+            .Ended => { w.sounding = 0; w.e.sound_ended(); return .Some(w) },
+            .Mute => { play(mut w, w.e.mute(), m.bug); return .Some(w) },
+            .Snooze => { play(mut w, w.e.snooze(w.now, 1), m.bug); return .Some(w) },
+            // The process ends (the sound with it) and starts again from what is on disk.
+            .Restart | .Crash => {
+                w.e = Engine { fired: w.disk }
+                w.sounding = 0
+                w.restarts += 1
+                if a is .Crash { w.now += 150 }
+            },
+        }
+        turn(mut w, m.bug)
+        .Some(w)
+    }
+    fn check(m: Clockwork, s: World, mut broken: Vec<verify.FailureId>) {
+        for i in 0..4 {
+            if count_of(s.counts, i) > 1 { broken.push(verify.FailureId.invariant("announced twice", .Custom("duplicate"))) }
+            if !s.quiet && s.now >= DAYS[i].at && s.now < DAYS[i].until && count_of(s.counts, i) == 0 {
+                broken.push(verify.FailureId.invariant("missed while open", .Custom("missed")))
+            }
+        }
+        if s.overlap { broken.push(verify.FailureId.invariant("two sounds at once", .Custom("overlap"))) }
+        if (s.sounding > 0) != (s.e.audio is .Playing(_)) { broken.push(verify.FailureId.invariant("engine and speaker disagree", .Custom("drift"))) }
+    }
+}
+
+impl verify.Named<Act> for Clockwork {
+    fn action_name(m: Clockwork, a: Act) -> str {
+        match a { .Pass => "pass", .Sleep => "sleep", .SetBack => "set back", .Mute => "mute", .Snooze => "snooze", .Ended => "ended", .Restart => "restart", .Quiet => "quiet", .Crash => "crash" }
+    }
+}
+
+test "model: never a second adhan, never two sounds, never one missed" {
+    let found: verify.Explored<World, Act, verify.Exact<Clockwork, World>> = verify.spec<Clockwork, World, Act>(Clockwork {}).try_explore(.{ name: "adhan" })
+    found.verdict.assert_proved()
+    assert found.space.states_len() > 10000
+    assert found.space.is_exhausted()
+}
+
+priv fn verdict(bug: u8) -> verify.Proof<Act> {
+    let e: verify.Explored<World, Act, verify.Exact<Clockwork, World>> = verify.spec<Clockwork, World, Act>(Clockwork { bug }).try_explore(.{ name: "adhan mutant" })
+    e.verdict.clone()
+}
+
+test "model: planted bugs are caught" {
+    verify.assert_all_break([
+        verify.breaks("the record never reaches the disk", verdict(1), .{}),
+        verify.breaks("the old sound is not stopped", verdict(2), .{}),
+        verify.breaks("the quiet period swallows announcements", verdict(3), .{}),
+    ])
+}
+
+test "clock jumps far ahead and back do not forget today" {
+    let f: Fired = Fired {}
+    f.mark(20000, 1)
+    f.mark(99990, 2)
+    f.mark(99991, 2)
+    f.mark(20001, 0)
+    assert f.has(20000, 1) && f.has(20001, 0) && !f.has(20001, 1)
+}
+
+test "real days: every adhan once and on time, through sleep, set-backs and quiet hours" {
+    verify.property(seed: 0xAD4A, trials: 60) { mut t =>
+        let s: azkar.core.Settings = azkar.core.Settings {
+            lat: (t.pick(11001).to_f64() - 5500.0) / 100.0, lon: (t.pick(35901).to_f64() - 17950.0) / 100.0,
+            method: t.pick(5), remind_iqamah: true, remind_wird: true, remind_sleep: true, ..azkar.core.Settings {}
+        }.clean()
+        let rough: bool = t.bool()
+        let start: i64 = (20000 + t.pick(3000).to_i64()) * DAY
+        let e: Engine = Engine {}
+        let seen: Map<i64, u64> = Map.new()
+        let plan: Vec<Slot> = agenda(s, start)
+        let planned: i64 = start
+        let now: i64 = start
+        let ok: bool = true
+        let playing: bool = false
+        let quiet: bool = false
+        // Whatever was already open when the app started is announced late, and is not counted.
+        let _ = e.tick(now, plan, quiet)
+        now += 1
+        let expected: u64 = 0
+        for d: i64 in -2i64..6i64 {
+            let x: azkar.prayer.Times = times_on(s, start / DAY + d, solar_zone(s.lon))
+            for i in PRAYERS { if x.at[i.to_u64()] > start && x.at[i.to_u64()] < start + 3 * DAY { expected += 1 } }
+        }
+        while now < start + 3 * DAY {
+            // As the app does: a new agenda whenever the solar day may have moved.
+            if std.i64.abs(now - planned) >= 3600 {
+                plan = agenda(s, now)
+                planned = now
+            }
+            let fx: Vec<Effect> = e.tick(now, plan, quiet)
+            for f in fx {
+                match f {
+                    .Announce { kind, at, late } => {
+                        // One name per kind and instant, whatever day label it carried.
+                        let name: i64 = at * 32 + kind.to_i64()
+                        if seen.contains(name) { ok = false }
+                        seen.insert(name, 1)
+                        if !rough && (late || now - at > 60) { ok = false }
+                    },
+                    .StartSound(_) => { if playing { ok = false }; playing = true },
+                    .StopSound => { playing = false },
+                    _ => (),
+                }
+            }
+            let next: i64 = e.next_wake(now, plan)
+            if next <= now || next > now + 60 { return false }
+            now = next
+            if rough {
+                let roll: u64 = t.pick(400)
+                if roll == 1 { now += t.pick(20000).to_i64() }
+                if roll == 2 { now -= t.pick(7200).to_i64() }
+                if roll == 3 { quiet = !quiet }
+                if roll == 4 && playing { playing = false; e.sound_ended() }
+            }
+        }
+        let adhans: u64 = 0
+        for k in seen.keys() { if azkar.core.mod_floor(k, 32) < 5 { adhans += 1 } }
+        ok && (rough || adhans == expected)
+    }
+}

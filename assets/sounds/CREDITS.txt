@@ -1,0 +1,26 @@
+Every file here is a person calling the adhan. There is no music, bell or tone in this app.
+Changes made to each: trimmed to the call itself, mono, one loudness, short fades. The "_short" files are the opening takbirs.
+
+adhan_full.mp3, adhan_short.mp3
+  Aaqib Azeez, "The Adhan - Muslim Call to Prayer". CC0 1.0 (no rights reserved).
+  https://commons.wikimedia.org/wiki/File:The_Adhan_-_Muslim_Call_to_Prayer_-_Aaqib_Azeez.mp3
+
+adam_full.mp3, adam_short.mp3
+  Adam-synagda, "Beautiful adhan", 2022. CC0 1.0.
+  https://commons.wikimedia.org/wiki/File:Beautiful_adhan.ogg
+
+asim_full.mp3, asim_short.mp3
+  Asim Javed, first adhan of the Friday prayer, ICR, 17 May 2024. CC0 1.0.
+  https://archive.org/details/icr-friday-prayer-1st-adhan-17th-may-2024-9th-dhul-qadah-1445-by-asim-javed
+
+mirza_full.mp3, mirza_short.mp3
+  Moazzam Mirza, Isha adhan, Muhammadi Masjid, Ahmedabad, 7 September 2013. Public Domain Mark.
+  https://archive.org/details/IshaAzanByMoazzambegMirza07092013
+
+klcc_full.mp3, klcc_short.mp3
+  Dhuhr adhan at the KLCC mosque, Kuala Lumpur, recorded by Bryce Fegley. CC0 1.0. The muezzin is not named.
+  https://archive.org/details/AzanZhurMasjidKlcc
+
+fouad_full.mp3, fouad_short.mp3, fajr_full.mp3, fajr_short.mp3
+  Fouad Adan, adhan and Fajr adhan. Public Domain Mark.
+  https://archive.org/details/AdanAlfajrFouadAdan

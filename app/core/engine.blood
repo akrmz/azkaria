@@ -1,0 +1,221 @@
+/// Decides what to announce and when. Pure: it is told the time and answers with effects, so the
+/// model checker, the 24-hour simulation and the running app all exercise this same code.
+///
+/// Every announcement has an identity (its solar day and its kind) that is recorded *before* the
+/// effect leaves here. That, not the clock, is what stops a second adhan for one prayer when the
+/// clock is set back, daylight saving changes, the machine sleeps, or the app restarts.
+namespace azkar.engine
+
+pub const ADHAN: u8 = 0u8
+pub const PRE: u8 = 5u8
+pub const IQAMAH: u8 = 10u8
+pub const MORNING: u8 = 15u8
+pub const EVENING: u8 = 16u8
+pub const KAHF: u8 = 17u8
+pub const FAST: u8 = 18u8
+pub const WIRD: u8 = 19u8
+pub const SUHOOR: u8 = 20u8
+pub const OCCASION: u8 = 21u8
+pub const SLEEP: u8 = 22u8
+
+/// The five prayers as indexes into the six daily times.
+pub const PRAYERS: [u8; 5] = [0u8, 2u8, 3u8, 4u8, 5u8]
+/// An adhan found late, after sleep or a quiet period, is shown but no longer sounded.
+pub const AUDIBLE: i64 = 300
+pub const SNOOZE: i64 = 300
+/// No recording is this long: after it the player is taken to have failed silently.
+pub const LONGEST: i64 = 900
+const DAY: i64 = 86400
+
+/// One announcement: may be made from `at` until just before `until`.
+@derive(Copy, Eq) pub struct Slot { day: i64, kind: u8, at: i64, until: i64 }
+
+@derive(Copy, Eq, Hash, std.Json) pub struct Fired {
+    day_a: i64 = -9999999
+    mask_a: u32 = 0
+    day_b: i64 = -9999999
+    mask_b: u32 = 0
+    day_c: i64 = -9999999
+    mask_c: u32 = 0
+}
+
+@derive(Copy, Eq, Hash) pub enum Audio { Idle, Playing { kind: u8 } }
+
+@derive(Copy, Eq) pub enum Effect {
+    /// Record `Fired` on disk. Always comes before the announcement it protects.
+    Save
+    Announce { kind: u8, at: i64, late: bool }
+    Zikr
+    StopSound
+    StartSound { kind: u8 }
+}
+
+@derive(Copy, Eq, Hash) pub struct Engine {
+    fired: Fired = Fired {}
+    audio: Audio = .Idle
+    audio_at: i64 = 0
+    snooze_at: i64 = 0
+    snooze_kind: u8 = 0
+    popup_at: i64 = 0
+    popup_every: i64 = 0
+}
+
+pub fn Fired.has(f: Fired, day: i64, kind: u8) -> bool {
+    let bit: u32 = 1
+    let m: u32 = if day == f.day_a { f.mask_a } else if day == f.day_b { f.mask_b } else if day == f.day_c { f.mask_c } else { 0 }
+    m & (bit << kind) != 0
+}
+
+/// Remembers three days. The one furthest from `day` makes room, so days met only because the clock
+/// was briefly wrong are the first to go.
+pub fn Fired.mark(mut f: Fired, day: i64, kind: u8) {
+    let one: u32 = 1
+    let bit: u32 = one << kind
+    if day == f.day_a { f.mask_a |= bit; return }
+    if day == f.day_b { f.mask_b |= bit; return }
+    if day == f.day_c { f.mask_c |= bit; return }
+    let a: i64 = std.i64.abs(f.day_a - day)
+    let b: i64 = std.i64.abs(f.day_b - day)
+    let c: i64 = std.i64.abs(f.day_c - day)
+    if a >= b && a >= c {
+        f.day_a = day
+        f.mask_a = bit
+    } else if b >= c {
+        f.day_b = day
+        f.mask_b = bit
+    } else {
+        f.day_c = day
+        f.mask_c = bit
+    }
+}
+
+pub fn is_adhan(kind: u8) -> bool { kind < PRE }
+
+/// What is due at `now`. `quiet` (do not disturb, or a full-screen app) holds everything back
+/// without spending it, so it is announced when the quiet ends if it still applies.
+pub fn Engine.tick(mut e: Engine, now: i64, agenda: [Slot], quiet: bool) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    if e.audio is .Playing(_) && (now >= e.audio_at + LONGEST || now < e.audio_at - LONGEST) {
+        e.audio = .Idle
+        out.push(.StopSound)
+    }
+    if quiet {
+        if e.popup_every > 0 && e.popup_at < now + 30 { e.popup_at = now + 30 }
+        return out
+    }
+    for s in agenda {
+        if now < s.at || now >= s.until || e.fired.has(s.day, s.kind) { continue }
+        e.fired.mark(s.day, s.kind)
+        let late: bool = now - s.at > AUDIBLE
+        out.push(.Save)
+        out.push(.Announce { kind: s.kind, at: s.at, late })
+        if is_adhan(s.kind) {
+            // A new prayer ends whatever was sounding or snoozed for the one before.
+            e.snooze_at = 0
+            if e.audio is .Playing(_) { out.push(.StopSound) }
+            e.audio = .Idle
+            if !late {
+                out.push(.StartSound(s.kind))
+                e.audio = .Playing(s.kind)
+                e.audio_at = now
+            }
+        }
+    }
+    if e.snooze_at > 0 && now >= e.snooze_at {
+        let kind: u8 = e.snooze_kind
+        // Slept through the snooze: do not sound an adhan long after its time.
+        let missed: bool = now - e.snooze_at > AUDIBLE
+        e.snooze_at = 0
+        if !missed {
+            if e.audio is .Playing(_) { out.push(.StopSound) }
+            out.push(.StartSound(kind))
+            e.audio = .Playing(kind)
+            e.audio_at = now
+        }
+    }
+    if e.popup_every > 0 {
+        // The clock was set back, or the interval was shortened.
+        if e.popup_at == 0 || e.popup_at > now + e.popup_every { e.popup_at = now + e.popup_every }
+        if now >= e.popup_at {
+            e.popup_at = now + e.popup_every
+            if e.audio is .Idle { out.push(.Zikr) }
+        }
+    }
+    out
+}
+
+pub fn Engine.mute(mut e: Engine) -> Vec<Effect> {
+    e.snooze_at = 0
+    if e.audio is .Idle { return [] }
+    e.audio = .Idle
+    [.StopSound]
+}
+
+pub fn Engine.snooze(mut e: Engine, now: i64, kind: u8) -> Vec<Effect> {
+    let playing: bool = e.audio is .Playing(_)
+    e.audio = .Idle
+    e.snooze_at = now + SNOOZE
+    e.snooze_kind = kind
+    if playing { [.StopSound] } else { [] }
+}
+
+/// The player reported that the recording ended by itself.
+pub fn Engine.sound_ended(mut e: Engine) { e.audio = .Idle }
+
+/// When something may next be due; `now + 60` at the latest.
+pub fn Engine.next_wake(e: Engine, now: i64, agenda: [Slot]) -> i64 {
+    let at: i64 = now + 60
+    for s in agenda { if s.at > now && s.at < at && !e.fired.has(s.day, s.kind) { at = s.at } }
+    if e.snooze_at > now && e.snooze_at < at { at = e.snooze_at }
+    if e.popup_every > 0 && e.popup_at > now && e.popup_at < at { at = e.popup_at }
+    at
+}
+
+/// The solar day and clock of the place itself. Announcements are named by this day, so a changed
+/// time zone or daylight saving can never rename a prayer that was already announced.
+pub fn solar_zone(lon: f64) -> i64 { std.f64.floor(lon * 240.0).to_i64() }
+
+/// A day's prayer times and Hijri date at the user's place.
+pub fn times_on(s: azkar.core.Settings, day: i64, zone: i64) -> azkar.prayer.Times {
+    let ramadan: bool = azkar.hijri.from_days(day, s.hijri_adjust) is .Some(h) && h.month == 9
+    azkar.prayer.times(day, s.place(), s.rules(ramadan), zone)
+}
+
+/// Everything that could be announced from the day before `now` to the day after, in time order.
+pub fn agenda(s: azkar.core.Settings, now: i64) -> Vec<Slot> {
+    let zone: i64 = solar_zone(s.lon)
+    let today: i64 = azkar.core.div_floor(now + zone, DAY)
+    let out: Vec<Slot> = []
+    let t: azkar.prayer.Times = times_on(s, today - 1, zone)
+    for day: i64 in today - 1..today + 2 {
+        let after: azkar.prayer.Times = times_on(s, day + 1, zone)
+        let ends: [i64; 5] = [t.at[1], t.at[3], t.at[4], t.at[5], after.at[0]]
+        for i in 0..5 {
+            let at: i64 = t.at[PRAYERS[i].to_u64()]
+            if s.pre_minutes > 0 { out.push(Slot { day, kind: PRE + i.to_u8(), at: at - s.pre_minutes * 60, until: at }) }
+            // Hand-made adjustments may put two times on the same minute; the slot is never empty.
+            out.push(Slot { day, kind: ADHAN + i.to_u8(), at, until: if ends[i] > at { ends[i] } else { at + 60 } })
+            if s.remind_iqamah { out.push(Slot { day, kind: IQAMAH + i.to_u8(), at: at + s.iqamah[i] * 60, until: at + s.iqamah[i] * 60 + 300 }) }
+        }
+        if s.remind_azkar {
+            out.push(Slot { day, kind: MORNING, at: t.at[0] + 1800, until: t.at[2] - 3600 })
+            out.push(Slot { day, kind: EVENING, at: t.at[3] + 1800, until: t.at[5] })
+        }
+        if s.remind_sleep { out.push(Slot { day, kind: SLEEP, at: t.at[5] + 7200, until: t.at[5] + 14400 }) }
+        if s.remind_wird { out.push(Slot { day, kind: WIRD, at: t.at[4] + 1500, until: t.at[4] + 14400 }) }
+        let weekday: u64 = azkar.core.mod_floor(day + 4, 7).to_u64()
+        if s.remind_kahf && weekday == 5 { out.push(Slot { day, kind: KAHF, at: t.at[1] + 7200, until: t.at[4] }) }
+        if azkar.hijri.from_days(day, s.hijri_adjust) is .Some(h) {
+            let o: azkar.hijri.Occasion = azkar.hijri.occasion(h, weekday)
+            if o is .Ramadan | .LastTen { out.push(Slot { day, kind: SUHOOR, at: t.at[0] - 3600, until: t.at[0] - 600 }) }
+            if o is .EidFitr | .EidAdha | .Arafah | .Ashura | .NewYear { out.push(Slot { day, kind: OCCASION, at: t.at[1] + 1200, until: t.at[4] }) }
+        }
+        if s.remind_fast && azkar.hijri.from_days(day + 1, s.hijri_adjust) is .Some(h) {
+            let o: azkar.hijri.Occasion = azkar.hijri.occasion(h, (weekday + 1) % 7)
+            if azkar.hijri.is_fast(o) && !(o is .Ramadan | .LastTen | .TenHijja) { out.push(Slot { day, kind: FAST, at: t.at[5] + 1200, until: t.at[5] + 10800 }) }
+        }
+        t = after
+    }
+    out.sort_by { a, b => a.at.cmp(b.at) }
+    out
+}

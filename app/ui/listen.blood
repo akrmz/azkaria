@@ -1,0 +1,196 @@
+/// Reciting: what plays, what is downloaded, and in which order.
+namespace azkar.app
+
+/// What the downloader is busy with.
+@derive(Copy, Eq) pub enum Job { None, Surah { reciter: u64, surah: u64 }, Check, Update }
+
+/// The surah (from 0) being recited.
+pub fn App.reciting(a: App) -> Option<u64> { if a.player.on { .Some(azkar.quran.place(a.player.verse).0 - 1) } else { .None } }
+
+/// Starts from a verse, on its page.
+fn App.recite(mut a: App, ix: u64) {
+    if ix >= azkar.quran.VERSES { return }
+    if a.engine.audio is .Playing(_) { a.say("يُرفع الأذان الآن. ابدأ التلاوة بعده"); return }
+    a.hearing = NO_SOUND
+    a.player.start(ix)
+    a.follow()
+    a.out.push(.Recite)
+}
+
+/// Shows the verse being recited where the mushaf is open.
+fn App.follow(mut a: App) {
+    a.reveal += 1
+    let page: i64 = azkar.quran.page_of(a.player.verse)
+    if a.page is .Mushaf && a.s.leaf != page { a.turn_to(page) }
+}
+
+/// The recording has ended by itself.
+fn App.recited(mut a: App) {
+    let was: u64 = a.player.verse
+    if a.player.next(a.s.repeat, a.s.after_surah) {
+        if a.player.verse != was { a.follow() }
+        a.out.push(.Recite)
+    } else { a.say("انتهت التلاوة") }
+}
+
+/// Another sound takes the place of the recitation, which can be gone on with later.
+fn App.yield_sound(mut a: App) {
+    if !a.player.on { return }
+    a.player.paused = true
+    a.player.sounding = false
+}
+
+fn App.stop_reciting(mut a: App) {
+    if a.player.sounding { a.out.push(.Stop) }
+    a.player = azkar.recite.Player {}
+}
+
+fn App.listen(mut a: App, msg: Msg) {
+    match msg {
+        .Recite(ix) => a.recite(ix),
+        .ReciteToggle => {
+            if !a.player.on { return }
+            if !a.player.paused {
+                a.player.paused = true
+                if a.player.sounding { a.out.push(.Hold(true)) }
+            } else if a.engine.audio is .Playing(_) { a.say("يُرفع الأذان الآن. أكمل التلاوة بعده") } else {
+                a.player.paused = false
+                a.out.push(if a.player.sounding { Out.Hold(false) } else { Out.Recite })
+            }
+        },
+        .ReciteStop => a.stop_reciting(),
+        .ReciteStep(by) => {
+            let to: i64 = a.player.verse.to_i64() + by
+            if a.player.on && to >= 0 && to < azkar.quran.VERSES.to_i64() { a.recite(to.to_u64()) }
+        },
+        .Reciter(r) => {
+            if r >= azkar.recite.RECITERS.len() || r == a.s.reciter { return }
+            let on: bool = a.player.on && !a.player.paused
+            let at: u64 = a.player.verse
+            a.stop_reciting()
+            a.s.reciter = r
+            a.have = []
+            a.out.push(.Have)
+            a.out.push(.SaveSettings)
+            if on { a.recite(at) }
+        },
+        .GetSurah(s) => { if s < 114 && !a.queued(s) { a.queue.push(s); a.out.push(.NextJob) } },
+        .GetAll => {
+            for s in 0..114 { if !(s < a.have.len() && a.have[s]) && !a.queued(s) { a.queue.push(s) } }
+            a.out.push(.NextJob)
+        },
+        .StopGet => {
+            a.queue = []
+            if a.job is .Surah { .. } { a.out.push(.CancelFetch) }
+            if a.player.waiting { a.stop_reciting() }
+        },
+        .DropSurah(s) => {
+            if s >= 114 || a.job == (Job.Surah { reciter: a.s.reciter, surah: s }) { return }
+            if a.reciting() == Option.Some(s) { a.stop_reciting() }
+            a.out.push(.Drop(azkar.recite.folder(a.s.reciter, s)))
+        },
+        _ => (),
+    }
+}
+
+/// On its way, or waiting for its turn.
+pub fn App.queued(a: App, surah: u64) -> bool { a.queue.contains(surah) || a.job == (Job.Surah { reciter: a.s.reciter, surah }) }
+
+pub fn App.surahs_here(a: App) -> u64 {
+    let n: u64 = 0
+    for h in a.have { if h { n += 1 } }
+    n
+}
+
+pub fn trouble(t: azkar.host.Trouble) -> str {
+    match t {
+        .Disk => "تعذر الحفظ على القرص. تأكد من وجود مساحة كافية",
+        .Answer => "لم يُعثر على الملفات في الموقع. حاول لاحقًا",
+        _ => "تعذر التنزيل. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى",
+    }
+}
+
+/// Plays what the player is at, or sees to it that it is downloaded.
+priv fn play_verse(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net } {
+    if !a.player.on || a.player.paused || a.player.sounding { return }
+    let r: u64 = a.s.reciter
+    let file: str = if a.player.intro { azkar.recite.basmala(r) } else { azkar.recite.file(r, a.player.verse) }
+    if azkar.host.AudioPlayer.play(std.path.join(dirs.data, file), a.s.recite_volume * 10, 0) {
+        a.player.sounding = true
+        a.player.waiting = false
+        return
+    }
+    let s: u64 = azkar.quran.place(a.player.verse).0 - 1
+    // A file that is there but cannot be played would be asked for again and again.
+    if a.player.waiting && !a.queued(s) { a.player = azkar.recite.Player {}; a.say("تعذر تشغيل هذه التلاوة. احذف السورة ثم نزّلها من جديد"); return }
+    a.player.waiting = true
+    if a.queued(s) { return }
+    a.queue.insert(0, s) ?? ()
+    a.say("تُنزَّل سورة ${azkar.content.SURAHS[s].name} بصوت ${azkar.recite.RECITERS[r].name}، نحو ${azkar.recite.size(azkar.recite.megabytes(r, s))}، وتبدأ التلاوة فور وصول أول آية")
+    next_job(mut a, dirs)
+}
+
+priv fn next_job(mut a: App, dirs: Dirs) needs { azkar.host.Net } {
+    if !(a.job is .None) { return }
+    if a.queue.len() == 0 { return }
+    let s: u64 = a.queue[0]
+    let at: (u64, u64) = azkar.quran.place(a.player.verse)
+    let first: u64 = if a.player.waiting && at.0 == s + 1 { at.1 } else { 1 }
+    if azkar.host.Net.fetch(azkar.recite.list(a.s.reciter, s, first, dirs.data)) {
+        let _ = a.queue.remove(0) ?? 0
+        a.job = .Surah { reciter: a.s.reciter, surah: s }
+        a.got = azkar.host.Net.state()
+    } else {
+        a.queue = []
+        if a.player.waiting { a.player = azkar.recite.Player {} }
+        a.say(trouble(.Connection))
+    }
+}
+
+/// Every verse of a surah is on the disk.
+priv fn whole(reciter: u64, surah: u64) -> bool needs { azkar.store.Storage } {
+    azkar.store.Storage.sounds(azkar.recite.folder(reciter, surah)).len() == azkar.content.SURAHS[surah].ayat.to_u64()
+}
+
+priv fn see_have(mut a: App) needs { azkar.store.Storage } {
+    a.have = []
+    for s in 0..114 { a.have.push(whole(a.s.reciter, s)) }
+}
+
+/// The downloader has something to tell.
+priv fn fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop } {
+    a.got = azkar.host.Net.state()
+    let job: Job = a.job
+    let over: bool = !(a.got.state is .Running)
+    if over { a.job = .None }
+    match job {
+        .Surah { reciter, surah } => {
+            if over && reciter == a.s.reciter && a.have.len() == 114 { a.have[surah] = whole(reciter, surah) }
+            if a.got.state is .Failed { a.queue = []; a.say(trouble(a.got.trouble)) }
+        },
+        .Check | .Update => { if over { news(mut a, dirs, job) } },
+        .None => (),
+    }
+    if a.player.waiting {
+        // It is played as soon as its own file is there.
+        if over && !(a.got.state is .Done) && a.queue.len() == 0 { a.player = azkar.recite.Player {} } else { play_verse(mut a, dirs) }
+    }
+    if over { next_job(mut a, dirs) }
+}
+
+/// The parts of `perform` that belong to reciting and downloading.
+fn perform_listen(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop } {
+    match o {
+        .Recite => play_verse(mut a, dirs),
+        .Hold(on) => { if !azkar.host.AudioPlayer.hold(on) && !on { a.player.sounding = false; play_verse(mut a, dirs) } },
+        .Have => see_have(mut a),
+        .NextJob => next_job(mut a, dirs),
+        .CancelFetch => azkar.host.Net.cancel(),
+        .Fetched => fetched(mut a, dirs),
+        .Drop(folder) => {
+            if !azkar.store.Storage.drop(folder) { a.say("تعذر حذف بعض الملفات، فقد تكون مفتوحة") }
+            see_have(mut a)
+        },
+        _ => (),
+    }
+}

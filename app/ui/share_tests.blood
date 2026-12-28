@@ -1,0 +1,169 @@
+/// City time, the month's table, the dua after the adhan, copying and backups.
+namespace azkar.app
+
+const DISK: str = "/data"
+priv fn there() -> Dirs { Dirs { assets: "/app", data: DISK.clone() } }
+
+/// 2026-04-23 22:00 UTC: Egypt goes from UTC+2 to UTC+3.
+const LEAP: i64 = 1776981600
+
+/// A computer in London, with Windows' knowledge of two other zones and a working clipboard.
+layer Away: azkar.host.Desktop needs { Seen } {
+    fn poll() -> u32 { 0 }
+    fn set_tip(text: str) {}
+    fn set_menu(lines: str) {}
+    fn presence() -> azkar.host.Presence { .Here }
+    fn autostart() -> bool { false }
+    fn set_autostart(on: bool) -> bool { true }
+    fn pick_sound() -> Option<str> { .None }
+    fn pick_backup(save: bool) -> Option<str> { .Some("C:\\copies\\mine.json") }
+    fn zone_at(name: str, at: i64) -> Option<i64> {
+        if name == "Egypt Standard Time" { return .Some(if at < LEAP { 7200 } else { 10800 }) }
+        if name == "Arab Standard Time" { return .Some(10800) }
+        if name == "" { return .Some(3600) }
+        .None
+    }
+    fn copy(text: str) -> bool { Seen.add("copied $text"); true }
+    fn work_area() -> azkar.host.Area { azkar.host.Area { x: 0.0, y: 0.0, w: 800.0, h: 600.0 } }
+    fn front(title: str) {}
+    fn drag() -> Option<(i64, i64)> { .None }
+    fn browse(url: str) {}
+    fn install(setup: str, hidden: bool) -> bool { false }
+    fn over(title: str) -> bool { false }
+}
+
+test "times are shown in the city's zone on a computer in another; the moment of the adhan is the same" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+        let now: i64 = LEAP - 7200
+        let a: App = load(there(), now, 3600)
+        assert a.zone == 7200 && a.pc_zone == 3600 && a.city_zone == "Egypt Standard Time"
+        let fajr: i64 = a.tomorrow.at[0]
+        // Summer time begins: the clock moves, the moment does not.
+        beat(mut a, there(), LEAP + 60, 3600)
+        assert a.zone == 10800 && a.today.at[0] == fajr
+        a.update(.City(0))
+        beat(mut a, there(), LEAP + 61, 3600)
+        assert a.zone == 10800 && a.s.place_name == "مكة المكرمة"
+        a.update(.Set { knob: .CityTime, to: 0 })
+        beat(mut a, there(), LEAP + 62, 3600)
+        assert a.zone == 3600 && a.city_zone == ""
+        a.update(.Set { knob: .CityTime, to: 1 })
+        a.typed(F_LAT, "24.5")
+        a.typed(F_LON, "39.6")
+        a.update(.UseCoords)
+        beat(mut a, there(), LEAP + 63, 3600)
+        assert a.zone == 3600 && a.s.place_name == "موقعي"
+    }
+}
+
+test "the month's table follows summer time from the day it begins, and can be copied" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+        let a: App = load(there(), LEAP - 7200 - 86400, 3600)
+        a.update(.Timetable)
+        beat(mut a, there(), LEAP - 7200 - 86399, 3600)
+        assert a.table.len() == 30 && a.table[0].zone == 7200 && a.table[1].zone == 7200 && a.table[2].zone == 10800 && a.table[29].zone == 10800
+        // The same moments the adhan will use.
+        assert a.table[0].t.at[4] == a.today.at[4] && a.table[1].t.at[0] == a.tomorrow.at[0]
+        a.update(.CopyTable)
+        beat(mut a, there(), LEAP - 7200 - 86398, 3600)
+        assert tally(Seen.lines(), "copied مواقيت الصلاة في القاهرة") == 1
+        // A new day brings a new table.
+        beat(mut a, there(), LEAP + 60, 3600)
+        assert a.table.len() == 30 && a.table[0].day == a.day
+        a.update(.Timetable)
+        beat(mut a, there(), LEAP + 61, 3600)
+        assert a.table.len() == 0
+    }
+}
+
+test "the dua follows a full adhan that was heard to its end, and nothing else" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+        let a: App = load(there(), LEAP, 3600)
+        assert azkar.ar.strip_marks(a.items[a.item_ix(DUA_AFTER) ?? 0].text).contains("الدعوة التامة")
+        let fajr: i64 = a.today.at[0]
+        a.s.fajr = "dawn.mp3"
+        beat(mut a, there(), fajr + 1, 3600)
+        assert (a.toast is .Adhan { .. }) && tally(Seen.lines(), "play dawn.mp3") == 1
+        a.update(.Host(azkar.host.SOUND_ENDED))
+        assert a.toast is .Zikr { id, .. } && id == DUA_AFTER
+        a.update(.ToastTap)
+        assert a.toast is .None
+        // Noon is muted by hand: no dua, and it uses the ordinary sound.
+        beat(mut a, there(), a.today.at[2] + 1, 3600)
+        assert tally(Seen.lines(), "play adhan_full.mp3") == 1
+        a.update(.Mute)
+        a.update(.Host(azkar.host.SOUND_ENDED))
+        assert !(a.toast is .Zikr { id, .. } && id == DUA_AFTER)
+        // Asr is set to the short takbeer.
+        a.update(.Set { knob: .AdhanMode(2), to: 1 })
+        beat(mut a, there(), a.today.at[3] + 1, 3600)
+        assert tally(Seen.lines(), "play adhan_short.mp3") == 1
+        a.update(.Host(azkar.host.SOUND_ENDED))
+        assert a.toast is .Adhan { .. }
+    }
+}
+
+test "a backup brings everything to another computer and removes nothing there" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+        std.sys.Fs.make_dir_all("C:/copies")?
+        let a: App = load(there(), LEAP, 3600)
+        a.typed(F_OWN_TEXT, "ذكر \"من\" الأول\nسطر ثان")
+        a.update(.OwnAdd)
+        let own: i64 = azkar.store.OWN_IDS
+        a.update(.Fav(own))
+        a.update(.Fav(5))
+        a.typed(F_PRESET, "تسبيح خاص")
+        a.update(.PresetAdd)
+        for _ in 0..7 { a.update(.Bead) }
+        a.update(.Pages(12))
+        a.update(.Qadaa { kind: 2, by: 9 })
+        a.update(.City(0))
+        a.update(.Backup)
+        beat(mut a, there(), LEAP + 5, 3600)
+        assert a.notice == "حُفظت النسخة الاحتياطية"
+        // The other computer already has a different zikr and preset under the same numbers.
+        provide { azkar.store.Storage.Disk("/other") } {
+            let c: App = load(Dirs { assets: "/app", data: "/other" }, LEAP, 3600)
+            c.typed(F_OWN_TEXT, "ذكر الثاني")
+            c.update(.OwnAdd)
+            c.typed(F_PRESET, "تسبيح آخر")
+            c.update(.PresetAdd)
+            c.update(.Restore)
+            beat(mut c, Dirs { assets: "/app", data: "/other" }, LEAP + 5, 3600)
+            assert c.notice == "استُعيدت النسخة الاحتياطية"
+            // Twice changes nothing more.
+            c.update(.Restore)
+            beat(mut c, Dirs { assets: "/app", data: "/other" }, LEAP + 6, 3600)
+            let d: App = load(Dirs { assets: "/app", data: "/other" }, LEAP + 7, 3600)
+            let mine: u64 = 0
+            let theirs: u64 = 0
+            for z in d.items {
+                if z.text == "ذكر \"من\" الأول\nسطر ثان" { mine += 1; assert z.fav && z.id != own }
+                if z.text == "ذكر الثاني" { theirs += 1; assert !z.fav }
+            }
+            assert mine == 1 && theirs == 1
+            assert (d.item_ix(5) is .Some(i)) && d.items[i].fav
+            let beads: i64 = 0
+            for p in d.presets { if p.text == "تسبيح خاص" { beads += p.total } }
+            assert beads == 7 && d.presets.len() == a.presets.len() + 1
+            assert d.khatmah.page == 12 && d.pages_today() == 12 && d.qadaa[2] == 9 && d.s.place_name == "مكة المكرمة"
+        }
+    }
+}
+
+test "a file that is not a backup, or was tampered with, does no harm" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+        let a: App = load(there(), LEAP, 3600)
+        for bad in ["", "{", "[]", "{\"app\": \"other\"}", "{\"app\": \"HaqibatAlMuslim\", \"version\": 99}"] { assert a.merge(bad) is .None }
+        let odd: str = "{\"app\":\"HaqibatAlMuslim\",\"version\":1,\"settings\":\"nonsense\",\"own\":[{\"id\":7,\"cat\":99,\"repeat\":-4,\"text\":\"x\",\"source\":\"\"},{\"id\":100005,\"cat\":99,\"repeat\":-4,\"text\":\"y\",\"source\":\"\"}],\"favs\":[],\"beads\":[],\"finished\":[{\"day\":1,\"n\":-3}],\"wird\":[],\"qadaa\":[-5,1,2,3,4,5,6,7,8],\"khatmah\":[9,9]}"
+        let .Some(got) = a.merge(odd) else { assert false; return }
+        let own: u64 = 0
+        for c in got.1 {
+            // A bundled text can never be replaced.
+            if c is .Own(z) { own += 1; assert z.id >= azkar.store.OWN_IDS && z.cat == 9 && z.repeat == 1 }
+            if c is .Qadaa { kind, left } { assert kind < 6 && left >= 0 }
+            assert !(c is .Khatmah(_))
+        }
+        assert own == 1 && got.0 == azkar.core.Settings {}.clean()
+    }
+}

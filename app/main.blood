@@ -1,0 +1,46 @@
+/// أذكاريا (Azkaria): entry point. Puts the real services together; everything else is pure or a service.
+namespace azkar
+
+/// The folder the program is in.
+priv fn home() -> str needs { std.sys.Process } { std.path.parent(azkar.store.slashes(std.sys.Process.self_path() ?? "")) ?? "." }
+
+/// The folder with `fonts` and `sounds`: beside the program, or the working folder while developing.
+priv fn assets(home: str) -> str needs { std.sys.Fs } {
+    let beside: str = std.path.join(home, "assets")
+    if std.sys.Fs.exists(beside) ?? false { beside } else { "assets" }
+}
+
+/// Where the user's data lives: beside the program in the portable copy, or in the user's profile.
+/// `AZKARIA_DATA` points a test run somewhere else.
+priv fn data(home: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let own: str = std.os.env("AZKARIA_DATA") ?? ""
+    if own.len() > 0 { return own }
+    if std.sys.Fs.exists(std.path.join(home, "portable.txt")) ?? false { return std.path.join(home, "data") }
+    std.path.join(azkar.store.slashes(std.os.env("APPDATA") ?? "."), "Azkaria")
+}
+
+/// Where the data was before 2.0.0, when the app was called HaqibatAlMuslim.
+priv fn old_data() -> str needs { std.sys.Env } {
+    let own: str = std.os.env("AZKARIA_OLD_DATA") ?? ""
+    if own.len() > 0 { return own }
+    if (std.os.env("AZKARIA_DATA") ?? "").len() > 0 { return "" }
+    std.path.join(azkar.store.slashes(std.os.env("APPDATA") ?? "."), "HaqibatAlMuslim")
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let home: str = home()
+    let dirs: azkar.app.Dirs = azkar.app.Dirs { assets: assets(home), data: data(home) }
+    let hidden: bool = false
+    for arg in std.os.args() { if arg == "--hidden" { hidden = true } }
+    provide { azkar.host.Win32 } {
+        // Already running: that one was asked to show itself.
+        if azkar.host.Win32.open() == 2 { return 0 }
+        defer azkar.host.Win32.close()
+        let old: str = old_data()
+        if old.len() > 0 { let _ = azkar.host.Win32.adopt(std.bytes.of_str(old), std.bytes.of_str(dirs.data)) }
+        provide { azkar.host.AudioPlayer.Win32, azkar.host.Notifier.Win32, azkar.host.Desktop.Win32, azkar.host.Net.Win32, azkar.store.Storage.Disk(dirs.data.clone()), ui.WindowHost } {
+            azkar.view.run(dirs, hidden)
+            0
+        }
+    }
+}

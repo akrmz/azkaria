@@ -1,0 +1,175 @@
+/// Carries out what `App` asked for, through the services.
+namespace azkar.app
+
+/// Where the app's own files and the user's data are.
+pub struct Dirs { assets: str, data: str }
+
+/// Title of the main window.
+pub const TITLE: str = "أذكاريا"
+
+/// Title of the reminder card's window.
+pub const CARD: str = "تذكير"
+
+pub const VERSION: str = "2.0.0"
+
+/// A bundled adhan: the start of its files' names, who calls it, and where it is from.
+pub struct Voice { file: str, name: str, about: str }
+
+/// People calling the adhan, and nothing else: the app has no music, bell or tone.
+pub const VOICES: [Voice; 6] = [
+    Voice { file: "adhan", name: "عاقب عزيز", about: "تسجيل صافٍ" },
+    Voice { file: "adam", name: "آدم سيناغدا", about: "تسجيل من ٢٠٢٢" },
+    Voice { file: "asim", name: "عاصم جاويد", about: "أذان الجمعة الأول، ٢٠٢٤" },
+    Voice { file: "mirza", name: "معظم ميرزا", about: "المسجد المحمدي، أحمد آباد" },
+    Voice { file: "klcc", name: "مسجد مركز كوالالمبور", about: "من داخل المسجد، ولم يُذكر اسم المؤذن" },
+    Voice { file: "fouad", name: "فؤاد عدن", about: "وله أذان الفجر أيضًا" },
+]
+/// `TestSound` numbers after the bundled voices.
+pub const OUR_FAJR: u64 = 20
+pub const OWN_VOICE: u64 = 21
+pub const OWN_FAJR: u64 = 22
+pub const NO_SOUND: u64 = 99
+
+priv fn voice_path(dirs: Dirs, file: str, short: bool) -> str { std.path.join(dirs.assets, "sounds/${file}_${if short { "short" } else { "full" }}.mp3") }
+
+/// The offset to show clock times in: the city's own, or the computer's when the city has none.
+priv fn shown_zone(city: str, now: i64, pc: i64) -> i64 needs { azkar.host.Desktop } {
+    if city.len() == 0 { pc } else { azkar.host.Desktop.zone_at(city, now) ?? pc }
+}
+
+/// Loads everything and builds the starting state. Never fails: without a database the bundled
+/// library is used, and the user is told.
+pub fn load(dirs: Dirs, now: i64, pc: i64) -> App needs { azkar.store.Storage, azkar.host.Desktop } {
+    let s: azkar.core.Settings = azkar.core.Settings.decode(azkar.store.Storage.read_note("settings.json") ?? "")
+    let zone: i64 = shown_zone(zone_name(s), now, pc)
+    let none: azkar.engine.Fired = azkar.engine.Fired {}
+    let fired: azkar.engine.Fired = std.json.decode<azkar.engine.Fired>(azkar.store.Storage.read_note("announced.json") ?? "{}") ?? none
+    let day: i64 = azkar.core.div_floor(now + zone, DAY)
+    let broken: bool = false
+    let snap: azkar.store.Snapshot = try { azkar.store.Storage.load(day)? } catch { azkar.store.Failed { .. } => { broken = true; azkar.store.builtin() } }
+    let a: App = App.start(move s, fired, move snap, now, zone)
+    a.pc_zone = pc
+    a.voices = azkar.store.Storage.sounds("adhan")
+    a.clips = azkar.store.Storage.sounds("zikr")
+    a.news.tried = azkar.store.Storage.read_note("updated.txt") ?? ""
+    if broken { a.save_failed = true; a.say("تعذر فتح قاعدة البيانات، ولن يُحفظ التقدم الآن") }
+    a
+}
+
+/// One look at the clock: what is due happens, and what is waiting to be saved is saved.
+pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+    let zone: i64 = shown_zone(a.city_zone, now, pc)
+    a.pc_zone = pc
+    if azkar.core.div_floor(now + zone, DAY) != a.day { flush(mut a) }
+    a.toast_hover = !(a.toast is .None) && azkar.host.Desktop.over(CARD)
+    if a.clock(now, zone, azkar.host.Desktop.presence()) && a.pending.len() == 0 {
+        try { a.adopt(azkar.store.Storage.load(a.day)?) } catch { azkar.store.Failed { .. } => { a.save_failed = true } }
+    }
+    perform(mut a, dirs)
+    watch_news(mut a, dirs)
+}
+
+pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+    let work: Vec<Out> = std.mem.replace(mut a.out, [])
+    for o in work {
+        match o {
+            .SaveFired => note_down(mut a, "announced.json", std.json.encode(a.engine.fired)),
+            .SaveSettings => note_down(mut a, "settings.json", a.s.encode()),
+            .Play { prayer, short } => play_adhan(mut a, dirs, prayer, short),
+            .Listen(which) => {
+                let own: str = if which == OWN_FAJR { a.s.fajr.clone() } else if which == OWN_VOICE { a.s.voice.clone() } else { "" }
+                let path: str = if own.len() > 0 { std.path.join(dirs.data, "adhan/$own") } else { voice_path(dirs, if which < VOICES.len() { VOICES[which].file } else { "fajr" }, false) }
+                if !azkar.host.AudioPlayer.play(path, a.s.volume * 10, 0) { a.hearing = NO_SOUND; a.say("تعذر تشغيل هذا الملف") }
+            },
+            .Stop => azkar.host.AudioPlayer.stop(),
+            .Volume => azkar.host.AudioPlayer.set_volume((if a.player.sounding { a.s.recite_volume } else { a.s.volume }) * 10),
+            .Notify { title, body } => { if a.presence is .Here { azkar.host.Notifier.notify(title, body) } },
+            .Autostart(on) => { if !azkar.host.Desktop.set_autostart(on) { a.autostart = !on; a.say("تعذر تغيير التشغيل مع ويندوز") } },
+            .Front => azkar.host.Desktop.front(TITLE),
+            .Drag => {
+                if azkar.host.Desktop.drag() is .Some(p) {
+                    a.s.pill_x = p.0
+                    a.s.pill_y = p.1
+                    note_down(mut a, "settings.json", a.s.encode())
+                }
+            },
+            .PlayZikr(name) => { let _ = azkar.host.AudioPlayer.play(std.path.join(dirs.data, "zikr/$name"), a.s.volume * 10, 0) },
+            .PickZikr(id) => {
+                if azkar.host.Desktop.pick_sound() is .Some(path) {
+                    if azkar.store.Storage.import_sound(path, "zikr", "$id") is .Some(_) {
+                        a.clips = azkar.store.Storage.sounds("zikr")
+                        a.say("أضيف التسجيل إلى الذكر")
+                    } else { a.say("تعذر نسخ الملف. الصيغ المدعومة mp3 وwav") }
+                }
+            },
+            .PickSound { fajr } => {
+                if azkar.host.Desktop.pick_sound() is .Some(path) {
+                    if azkar.store.Storage.import_sound(path, "adhan", "") is .Some(name) {
+                        if fajr { a.s.fajr = name } else { a.s.voice = name }
+                        a.voices = azkar.store.Storage.sounds("adhan")
+                        a.changed_voice()
+                    } else { a.say("تعذر نسخ الملف. الصيغ المدعومة mp3 وwav") }
+                }
+            },
+            .Copy { text, said } => { a.say(if azkar.host.Desktop.copy(text) { said } else { "تعذر النسخ إلى الحافظة، حاول مرة أخرى" }) },
+            .Table => {
+                a.table = []
+                for i: i64 in 0i64..TABLE_DAYS {
+                    let day: i64 = a.day + i
+                    // The offset at that day's noon; a place without a zone of its own follows the computer's.
+                    let zone: i64 = azkar.host.Desktop.zone_at(a.city_zone, day * DAY + DAY / 2 - a.zone) ?? a.zone
+                    a.table.push(TableDay { day, zone, t: azkar.engine.times_on(a.s, day, zone) })
+                }
+            },
+            .OpenBook => {
+                if a.book.verses.len() == 0 {
+                    a.book = azkar.quran.open(azkar.store.Storage.read_file(std.path.join(dirs.assets, "quran/quran.txt")) ?? "", azkar.store.Storage.read_file(std.path.join(dirs.assets, "quran/muyassar.txt")) ?? "")
+                    a.book_tried = true
+                    a.seek()
+                }
+            },
+            .Backup => {
+                if azkar.host.Desktop.pick_backup(true) is .Some(path) {
+                    a.say(if azkar.store.Storage.write_file(path, a.backup()) { "حُفظت النسخة الاحتياطية" } else { "تعذر حفظ النسخة هناك، فاختر مكانًا آخر" })
+                }
+            },
+            .Restore => { if azkar.host.Desktop.pick_backup(false) is .Some(path) { restore(mut a, path) } },
+            .Check | .Update | .Site(_) => perform_update(mut a, dirs, o),
+            .Recite | .Hold(_) | .Have | .NextJob | .CancelFetch | .Fetched | .Drop(_) => perform_listen(mut a, dirs, o),
+        }
+    }
+    if a.pending.len() > 0 && a.now >= a.save_at { flush(mut a) }
+}
+
+/// Saves everything waiting. What cannot be saved is kept and tried again.
+pub fn flush(mut a: App) needs { azkar.store.Storage } {
+    if a.pending.len() == 0 { return }
+    let ok: bool = try { azkar.store.Storage.save(a.pending)?; true } catch { azkar.store.Failed { .. } => false }
+    if ok { a.pending = [] } else { a.save_at = a.now + 15 }
+    a.save_failed = !ok
+}
+
+priv fn note_down(mut a: App, name: str, text: str) needs { azkar.store.Storage } {
+    try { azkar.store.Storage.write_note(name, text)? } catch { azkar.store.Failed { .. } => { a.save_failed = true } }
+}
+
+/// The user's recording, or the chosen bundled adhan when there is none or it cannot be played.
+priv fn play_adhan(mut a: App, dirs: Dirs, prayer: u64, short: bool) needs { azkar.host.AudioPlayer } {
+    let volume: u64 = a.s.volume * 10
+    let fade: u64 = if a.s.fade { 4000 } else { 0 }
+    // Fajr has words of its own, so it has a recording of its own unless the user wants one for all.
+    let dawn: bool = prayer == 0 && !a.s.fajr_same
+    let own: str = if prayer == 0 && a.s.fajr.len() > 0 { a.s.fajr.clone() } else if dawn { "" } else { a.s.voice.clone() }
+    if own.len() > 0 && !short {
+        if azkar.host.AudioPlayer.play(std.path.join(dirs.data, "adhan/$own"), volume, fade) { return }
+        a.say("تعذر تشغيل ملف الأذان، فاستُخدم الأذان المدمج")
+    }
+    if !azkar.host.AudioPlayer.play(voice_path(dirs, if dawn { "fajr" } else { VOICES[a.s.muezzin].file }, short), volume, fade) { a.engine.sound_ended() }
+}
+
+/// After a sound was imported.
+priv fn App.changed_voice(mut a: App) {
+    a.s = a.s.clean()
+    a.out.push(.SaveSettings)
+    a.say("أضيف ملف الأذان")
+}

@@ -1,0 +1,134 @@
+/// Newer versions: looking for one on GitHub, downloading it, and changing to it. Everything else of
+/// the app works without this and without the internet.
+namespace azkar.app
+
+pub const REPO: str = "https://github.com/akrmz/azkaria"
+/// Where the downloaded setup program is kept, inside the user's folder.
+const SETUP: str = "update/Azkaria-Setup.exe"
+const LATEST: str = "update/latest.json"
+
+@derive(Copy, Eq) pub enum Stage { Unknown, Looking, Current, Found, Getting, Ready, Unreachable }
+
+pub struct News {
+    stage: Stage = .Unknown
+    /// The user pressed the button, and waits for an answer.
+    asked: bool = false
+    version: str = ""
+    sha: str = ""
+    /// The version last changed to by itself, so one that does not work is not tried for ever.
+    tried: str = ""
+    /// When to look next.
+    next: i64 = 0
+}
+
+/// `latest.json` of a release, written by tools/release.ps1.
+@derive(std.Json) struct Latest { version: str = "", sha256: str = "" }
+
+/// The three numbers of a version; `.None` for anything else.
+priv fn numbers(v: str) -> Option<(u64, u64, u64)> {
+    let p: Vec<str> = v.split(".")
+    if p.len() != 3 { return .None }
+    let out: [u64; 3] = [0, 0, 0]
+    for i in 0..3 {
+        if p[i].len() == 0 || p[i].len() > 5 { return .None }
+        for b in std.bytes.of_str(p[i]) { if b < 48 || b > 57 { return .None } }
+        out[i] = std.text.parse_u64(p[i]) ?? 0
+    }
+    .Some((out[0], out[1], out[2]))
+}
+
+pub fn newer(v: str, than: str) -> bool {
+    let .Some(a) = numbers(v) else { return false }
+    let .Some(b) = numbers(than) else { return false }
+    if a.0 != b.0 { return a.0 > b.0 }
+    if a.1 != b.1 { return a.1 > b.1 }
+    a.2 > b.2
+}
+
+/// The version and SHA-256 a `latest.json` names, when it is a sound one.
+priv fn read_latest(text: str) -> Option<(str, str)> {
+    let none: Latest = Latest {}
+    let l: Latest = std.json.decode<Latest>(text) ?? none
+    if numbers(l.version) is .None || l.sha256.len() != 64 { return .None }
+    for b in std.bytes.of_str(l.sha256) { if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return .None } }
+    .Some((l.version.clone(), l.sha256.clone()))
+}
+
+/// Looks once a day, and changes to the new version when nobody would notice: no window open, nothing
+/// being heard, and the next prayer not near.
+priv fn watch_news(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop } {
+    if !a.s.updates { return }
+    if a.news.next == 0 { a.news.next = a.now + 60; return }
+    if a.now >= a.news.next && a.job is .None && a.queue.len() == 0 && !(a.news.stage is .Ready) { perform_update(mut a, dirs, .Check); return }
+    if !(a.news.stage is .Ready) || a.news.tried == a.news.version || a.main_open || a.player.on || !(a.toast is .None) || a.hearing != NO_SOUND { return }
+    if a.engine.audio is .Playing(_) { return }
+    if a.next_prayer().at - a.now < 900 { return }
+    change(mut a, dirs, true)
+}
+
+/// Starts the setup program, once more making sure it is the one the release names.
+priv fn change(mut a: App, dirs: Dirs, hidden: bool) needs { azkar.store.Storage, azkar.host.Net, azkar.host.Desktop } {
+    let path: str = std.path.join(dirs.data, SETUP)
+    if azkar.host.Net.digest(path) != a.news.sha { a.news.stage = .Found; a.say("ملف التحديث غير سليم، فحُذف. حاول مرة أخرى"); let _ = azkar.store.Storage.drop("update"); return }
+    a.news.tried = a.news.version.clone()
+    note_down(mut a, "updated.txt", a.news.tried)
+    if azkar.host.Desktop.install(path, hidden) { a.quitting = true } else { a.say("تعذر بدء التحديث. نزّل النسخة الجديدة من صفحة المشروع") }
+}
+
+/// The parts of `perform` that belong to updates and the project's pages.
+priv fn perform_update(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, azkar.host.Net, azkar.host.Desktop } {
+    match o {
+        .Site(i) => azkar.host.Desktop.browse(if i == 0 { REPO.clone() } else { "$REPO/releases/latest" }),
+        .Check => {
+            if !(a.job is .None) { if a.news.asked { a.news.asked = false; a.say("انتظر حتى ينتهي التنزيل الجاري") }; return }
+            a.news.next = a.now + 3600
+            if azkar.host.Net.fetch("$REPO/releases/latest/download/latest.json\t!${dirs.data}/$LATEST\n") { a.job = .Check; a.news.stage = .Looking } else { a.news.stage = .Unreachable }
+        },
+        .Update => {
+            if a.news.stage is .Ready { change(mut a, dirs, false); return }
+            if !(a.news.stage is .Found) { return }
+            if !(a.job is .None) { a.say("انتظر حتى ينتهي التنزيل الجاري"); return }
+            if azkar.host.Net.fetch("$REPO/releases/download/v${a.news.version}/Azkaria-Setup-${a.news.version}.exe\t!${dirs.data}/$SETUP\n") { a.job = .Update; a.news.stage = .Getting }
+        },
+        _ => (),
+    }
+}
+
+/// A check or a download of a new version has ended.
+priv fn news(mut a: App, dirs: Dirs, job: Job) needs { azkar.store.Storage, azkar.host.Net, azkar.host.Desktop } {
+    let asked: bool = a.news.asked
+    a.news.asked = false
+    if !(a.got.state is .Done) {
+        a.news.stage = if job is .Update { .Found } else { .Unreachable }
+        if asked || job is .Update && a.main_open { a.say(if a.got.trouble is .Answer { "لا توجد معلومات عن إصدار جديد الآن" } else { trouble(a.got.trouble) }) }
+        return
+    }
+    if job is .Update {
+        if azkar.host.Net.digest(std.path.join(dirs.data, SETUP)) == a.news.sha { a.news.stage = .Ready } else {
+            a.news.stage = .Found
+            let _ = azkar.store.Storage.drop("update")
+            if a.main_open { a.say("ملف التحديث غير سليم، فحُذف. حاول مرة أخرى") }
+        }
+        return
+    }
+    a.news.next = a.now + 86400
+    let .Some(l) = read_latest(azkar.store.Storage.read_file(std.path.join(dirs.data, LATEST)) ?? "") else { a.news.stage = .Unreachable; return }
+    if !newer(l.0, VERSION) {
+        a.news.stage = .Current
+        let _ = azkar.store.Storage.drop("update")
+        if asked { a.say("لديك أحدث إصدار") }
+        return
+    }
+    a.news.version = l.0.clone()
+    a.news.sha = l.1.clone()
+    a.news.stage = .Found
+    if a.s.updates || asked { perform_update(mut a, dirs, .Update) }
+}
+
+test "versions are compared by their numbers, and nothing odd is taken for one" {
+    assert newer("2.0.1", "2.0.0") && newer("2.10.0", "2.9.9") && newer("3.0.0", "2.99.99")
+    assert !newer("2.0.0", "2.0.0") && !newer("1.9.9", "2.0.0") && !newer("2.0", "1.0.0") && !newer("../2.1.0", "1.0.0") && !newer("2.1.0-beta", "1.0.0") && !newer("", "1.0.0")
+    let sum: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert read_latest("{\"version\":\"2.0.1\",\"sha256\":\"$sum\"}") == Option.Some(("2.0.1", sum.clone()))
+    for bad in ["", "{}", "<html>", "{\"version\":\"2.0.1\",\"sha256\":\"abc\"}", "{\"version\":\"2/../1\",\"sha256\":\"$sum\"}"] { assert read_latest(bad) is .None }
+}

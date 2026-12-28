@@ -1,0 +1,215 @@
+/// Developer check: lays out every page at several window sizes and names each text that is cut,
+/// or that stands outside the box it belongs to.
+namespace azkar.shots
+
+/// The texts of a laid out window that do not fit where they are.
+priv fn cut<Msg>(w: ui.Scene<Msg>, tag: str, mut out: Vec<str>) -> u64 {
+    let d = w.slab.v.decl
+    let l = w.slab.laid
+    let n: u64 = 0
+    for i in 0..d.len() {
+        let text: bool = (d.kind[i] is .Text | .Button) && d.text_len[i] > 0
+        let r: ui.Rect = l.target[i]
+        let why: str = ""
+        if text {
+            n += 1
+            let pad: ui.Insets = d.styles[d.style[i].to_u64()].pad
+            let room: f32 = if d.kind[i] is .Button { r.w - pad.left - pad.right } else { r.w }
+            let tall: bool = r.h > d.font[i].effective_pt() * 2.2
+            if !tall && l.line[i] > room + 1.0 { why = "line ${l.line[i]} in $room" }
+            if tall && l.nat[i].h > r.h + 1.0 { why = "height ${l.nat[i].h} in ${r.h}" }
+        }
+        // Inside every box around it; a scrolled one may be taller than its window.
+        let p: u32 = d.parent[i]
+        let scrolled: bool = false
+        while p != ui.NO_NODE && (text || d.kind[i] is .Row { .. } | .Col { .. }) {
+            let q: ui.Rect = l.target[p.to_u64()]
+            if r.w > 0.5 && (r.x < q.x - 1.0 || r.x + r.w > q.x + q.w + 1.0) { why = "$why x ${r.x}..${r.x + r.w} outside ${q.x}..${q.x + q.w}"; break }
+            if d.kind[p.to_u64()] is .Scroll { scrolled = true }
+            if !scrolled && r.h > 0.5 && (r.y < q.y - 1.0 || r.y + r.h > q.y + q.h + 1.0) { why = "$why y ${r.y}..${r.y + r.h} outside ${q.y}..${q.y + q.h}"; break }
+            p = d.parent[p.to_u64()]
+        }
+        // Drawn at a size it was not measured at, a line loses its end.
+        if text && d.font[i].effective_pt() * 2.0 != std.f32.round(d.font[i].effective_pt() * 2.0) && d.font[i].effective_pt() < 40.0 { why = "$why size ${d.font[i].effective_pt()}" }
+        if why.len() == 0 { continue }
+        let words: str = if text { std.text.from_utf8(d.bytes[d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64()].to_vec()) ?? "?" } else { "(box)" }
+        out.push("$tag: $why: $words")
+    }
+    // Words too faint for their background.
+    let faint: Vec<ui.LayoutFinding> = []
+    ui.lint_contrast(w, ui.ContrastConfig { theme: .Light }, mut faint)
+    for f in faint { let i: u64 = f.node.to_u64(); if d.text_len[i] > 0 { out.push("$tag: faint ${f.measured}: ${std.text.from_utf8(d.bytes[d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64()].to_vec()) ?? "?"}") } }
+    // Texts on top of one another.
+    for f in ui.lint_layout(w, ui.LayoutLintConfig {}) {
+        if f.rule is .SiblingOverlap { out.push("$tag: overlap: ${f.detail}") }
+    }
+    n
+}
+
+priv fn lay(tag: str, move t: azkar.view.Top, mut out: Vec<str>) -> u64 needs { ui.WindowHost } {
+    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(.Scale1x)
+    defer r.close()
+    azkar.view.fonts(mut r, "assets")
+    r.set_idle_wait_ms(0)
+    let id: azkar.view.Win = if t.a.main_open { .Main } else if t.a.s.pill { .Pill } else { .Toast(t.a.toast_seq) }
+    for _ in 0..3 {
+        let _ = r.next(mut t, { t, mut sh => azkar.view.frames(t, mut sh) }, { id, t, mut v => azkar.view.draw(id, t, mut v) }, { mut _t, move _e, mut _c => {} })
+        r.invalidate_all()
+    }
+    let n: u64 = 0
+    if r.find_slot(id) is .Some(ix) {
+        let leased = r.take_slot(ix)
+        if move leased is .Some(slot) { n = cut(slot.session.scene, tag, mut out); r.restore_slot(ix, move slot) }
+    }
+    if n == 0 { out.push("$tag: nothing drawn") }
+    n
+}
+
+const SIZES: [(str, f64, f64); 4] = [("880x560", 920.0, 600.0), ("960x700", 1000.0, 740.0), ("1100x760", 1920.0, 1040.0), ("1880x1000", 1920.0, 1040.0)]
+
+/// Every page in the states with the longest words. `part` of `parts` lets several run at once.
+priv fn check_fit(part: u64, parts: u64) -> u64 needs { ui.WindowHost, std.sys.Fs } {
+    let book: azkar.quran.Book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? "")
+    let out: Vec<str> = []
+    let texts: u64 = 0
+    let scene: u64 = 0
+    loop {
+        if scene % parts == part {
+            for s in 0..4 {
+                let t: azkar.view.Top = top(DAY_NOON)
+                t.area = azkar.host.Area { x: 0.0, y: 0.0, w: SIZES[s].1, h: SIZES[s].2 }
+                if s == 3 { t.first_w = 1880.0; t.first_h = 1000.0 }
+                let name: str = stage(scene, book, mut t)
+                if name.len() == 0 { break }
+                texts += lay("$name ${SIZES[s].0}", move t, mut out)
+            }
+        }
+        scene += 1
+        let probe: azkar.view.Top = top(DAY_NOON)
+        if stage(scene, azkar.quran.Book {}, mut probe).len() == 0 { break }
+    }
+    let all: str = "scenes $scene, texts $texts, cut ${out.len()}\n"
+    for o in out { all.push(o); all.push("\n") }
+    let _ = std.sys.Fs.write_atomic("build/fit$part.txt", std.bytes.of_str(all)) ?? ()
+    out.len()
+}
+
+/// Sets up scene `i` and answers its name; empty when there are no more.
+priv fn stage(i: u64, book: azkar.quran.Book, mut t: azkar.view.Top) -> str {
+    let pages: [(str, azkar.app.Page); 9] = [("home", .Home), ("azkar", .Azkar), ("prayer", .Prayer), ("calendar", .Calendar), ("tasbih", .Tasbih), ("quran", .Quran), ("zakat", .Zakat), ("qadaa", .Qadaa), ("names", .Names)]
+    if i < 9 { t.a.update(.Go(pages[i].1)); return pages[i].0.clone() }
+    let k: u64 = i - 9
+    if k < 5 { t.a.voices = ["الشيخ محمد رفعت أذان المغرب من الإذاعة المصرية تسجيل نادر.mp3"]; t.a.s.voice = t.a.voices[0].clone(); t.a.s.fajr = "Makkah fajr.mp3"; t.a.update(.Go(.Settings)); t.a.update(.SettingsTab(k)); return "settings$k" }
+    k -= 5
+    if k < 6 {
+        // Each part of the day, with the longest city.
+        let long: u64 = 0
+        for c in 0..azkar.content.CITIES.len() { if azkar.content.CITIES[c].name.len() > azkar.content.CITIES[long].name.len() { long = c } }
+        let area: azkar.host.Area = t.area
+        let size: (f64, f64) = (t.first_w, t.first_h)
+        t = top(t.a.today.at[k] + 1500)
+        t.area = area
+        t.first_w = size.0
+        t.first_h = size.1
+        t.a.update(.City(long))
+        t.a.pc_zone = t.a.zone + 7200
+        if k % 2 == 1 { t.a.update(.Companion) }
+        return "day$k"
+    }
+    k -= 6
+    if k < 10 { t.a.update(.OpenCat(k.to_u8())); t.a.s.font_step = k % 6; return "azkar cat$k" }
+    k -= 10
+    if k < 12 {
+        let at: [i64; 12] = [1, 2, 604, 106, 187, 440, 587, 1, 50, 293, 604, 581]
+        t.a.book = book.clone()
+        t.a.s.tafsir = k >= 7
+        t.a.s.font_step = k % 6
+        t.a.update(.Leaf(at[k]))
+        if k == 9 { t.a.update(.Surah(17)) }
+        if k == 11 { t.a.update(.Verse(6235)) }
+        return "mushaf ${at[k]} $k"
+    }
+    k -= 12
+    if k < 6 {
+        t.a.book = book.clone()
+        t.a.update(.Go(.Quran))
+        if k == 0 { t.a.update(.QuranTab(1)) }
+        if k == 1 { t.a.update(.QuranTab(2)) }
+        if k == 2 { t.a.s.bookmarks = [1, 604]; t.a.update(.QuranTab(2)) }
+        if k == 3 { t.a.typed(azkar.app.F_QURAN, "الرحمن") }
+        if k == 4 { t.a.typed(azkar.app.F_QURAN, "٣٠") }
+        if k == 5 { t.a.typed(azkar.app.F_QURAN, "لا شيء هنا") }
+        return "quran $k"
+    }
+    k -= 6
+    if k == 9 { t.a.update(.QuranTab(3)); return "wird" }
+    if k == 0 { t.a.update(.Go(.Zakat)); for f in 0..azkar.app.FIELDS { t.a.fields[f] = "987654321" }; return "zakat large" }
+    if k == 1 { t.a.update(.OpenCat(1)); t.a.update(.Khushu); return "khushu" }
+    if k == 2 {
+        t.a.update(.Go(.Prayer))
+        t.a.update(.Timetable)
+        for i: i64 in 0i64..azkar.app.TABLE_DAYS { t.a.table.push(azkar.app.TableDay { day: t.a.day + i, zone: t.a.zone, t: azkar.engine.times_on(t.a.s, t.a.day + i, t.a.zone) }) }
+        return "table"
+    }
+    if k < 6 {
+        t.a.main_open = false
+        if k == 3 { t.a.toast = .Zikr { id: azkar.app.DUA_AFTER, left: 100 } }
+        if k == 4 { t.a.toast = .Adhan { prayer: 1, at: t.a.today.at[2], late: true } }
+        if k == 5 { t.a.toast = .Note { title: "سنن الجمعة", body: "لا تنس قراءة سورة الكهف، وأكثر من الصلاة على النبي ﷺ", go: .Tick } }
+        return "card $k"
+    }
+    if k == 6 { t.a.main_open = false; t.a.s.pill = true; return "pill" }
+    if k == 7 { t.a.update(.Go(.Azkar)); t.a.update(.OwnForm(true)); return "own form" }
+    if k == 8 { t.a.say("نُسخت الآية وتفسيرها"); return "said" }
+    k -= 10
+    if k < 15 {
+        // Reciting, downloading, a verse chosen, and nothing but the page.
+        t.a.book = book.clone()
+        t.a.have = [false; 114].to_vec()
+        for i in 0..114 { if i > 77 { t.a.have[i] = true } }
+        if k < 3 {
+            t.a.update(.Go(.Quran))
+            t.a.update(.QuranTab(4))
+            t.a.s.reciter = 16
+            if k > 0 { t.a.queue = [2, 3, 4]; t.a.job = .Surah { reciter: 16, surah: 1 }; t.a.got = azkar.host.Fetch { state: .Running, done: 134, total: 287 } }
+            if k == 2 { t.a.player.start(azkar.quran.verse(2, 255) ?? 0); t.a.player.waiting = true; t.a.s.repeat = 10 }
+            return "recitations $k"
+        }
+        let at: [(u64, u64); 7] = [(2, 255), (2, 282), (18, 19), (114, 6), (2, 30), (55, 13), (9, 129)]
+        let which: u64 = if k > 9 { 5 } else { k - 3 }
+        let ix: u64 = azkar.quran.verse(at[which].0, at[which].1) ?? 0
+        t.a.s.font_step = k % 6
+        t.a.update(.Verse(ix))
+        if k == 5 || k == 6 { t.a.s.wide = true }
+        if k == 7 { t.a.s.side_list = false }
+        if k == 8 || k > 9 { t.a.s.tafsir = true }
+        if k == 14 { t.a.s.font_step = 3 }
+        if k > 5 { t.a.player.start(ix); t.a.player.sounding = true; t.a.player.paused = k == 9 }
+        if k == 9 { t.a.sliding = 587 }
+        return "verse $k"
+    }
+    k -= 15
+    if k < 4 {
+        t.a.update(.AfterPrayer)
+        t.a.step_at = k
+        return "after prayer $k"
+    }
+    k -= 4
+    if k < 7 {
+        t.a.news = azkar.app.News { version: "12.34.56", stage: match k { 0 => azkar.app.Stage.Unknown, 1 => .Looking, 2 => .Current, 3 => .Found, 4 => .Getting, 5 => .Ready, _ => .Unreachable } }
+        t.a.got = azkar.host.Fetch { state: .Running, bytes: 5, size: 9 }
+        t.a.update(.Go(.Settings))
+        t.a.update(.SettingsTab(4))
+        return "news $k"
+    }
+    k -= 7
+    if k == 0 {
+        t.a.update(.Go(.Tasbih))
+        t.a.presets[0].today = 98765
+        t.a.presets[0].total = 98765432
+        t.a.presets[0].target = 0
+        for d: i64 in 1i64..7i64 { t.a.bead_days.push((t.a.day - d, d * 150)) }
+        return "tasbih large"
+    }
+    ""
+}

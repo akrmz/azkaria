@@ -1,0 +1,10 @@
+The tafsir in this app (assets/quran/muyassar.txt) is al-Tafsir al-Muyassar in Arabic,
+issued by the King Fahd Complex for the Printing of the Holy Quran.
+
+It was taken, with no change to its wording, from QuranEnc.com, version V1.0.1.
+Only the file format differs: one line for each verse.
+
+Source and updates: https://quranenc.com/ar/browse/arabic_moyassar
+
+QuranEnc.com asks those who republish its texts to leave them unchanged, to name the publisher
+and the source, to state the version, and to tell the source of any mistake they find.

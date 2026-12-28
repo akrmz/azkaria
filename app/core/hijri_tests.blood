@@ -1,0 +1,71 @@
+namespace azkar.hijri
+
+priv fn hd(y: u32, m: u8, d: u8) -> Date { Date { year: azkar.core.HijriYear(y), month: azkar.core.HijriMonth(m), day: azkar.core.HijriDay(d) } }
+
+/// The first day in `from..to` that does not follow the one before it, or does not convert back.
+priv fn first_break(from: i64, to: i64) -> i64 {
+    let before: Date = from_days(from - 1) ?? hd(1, 1, 1)
+    for i: i64 in from..to {
+        let .Some(h) = from_days(i) else { return i }
+        let step: bool = if h.day == 1 {
+            before.day.to_i64() == month_len(before.year, before.month.to_u32()) && (if h.month == 1 { before.month == 12 && h.year == before.year + 1 } else { h.month == before.month + 1 && h.year == before.year })
+        } else {
+            h.day == before.day + 1 && h.month == before.month && h.year == before.year
+        }
+        if !step || (to_days(h) ?? 0) != i { return i }
+        before = h
+    }
+    to
+}
+
+/// The civil day of a Hijri date; `.None` for a day 30 in a month of 29.
+fn to_days(date: Date, adjust: i64 = 0) -> Option<i64> {
+    let year: u32 = date.year
+    let month: u8 = date.month
+    let day: u8 = date.day
+    if day.to_i64() > month_len(year, month.to_u32()) { return .None }
+    let at: i64 = year_start(year)
+    for m: u32 in 1u32..month.to_u32() { at += month_len(year, m) }
+    .Some(at + day.to_i64() - 1 - adjust)
+}
+
+test "every day 1882-1930 follows the one before it and converts back" { assert first_break(-32000, -14600) == -14600 }
+test "every day 1930-1980 follows the one before it and converts back" { assert first_break(-14600, 3650) == 3650 }
+test "every day 1980-2040 follows the one before it and converts back" { assert first_break(3650, 25600) == 25600 }
+test "every day 2040-2094 follows the one before it and converts back" { assert first_break(25600, 45500) == 45500 }
+
+test "known days: the table's first day, Ramadan and Eid" {
+    assert from_days(-25448) == Option.Some(hd(1318, 1, 1))
+    // 1 Ramadan 1445 = 11 March 2024; 1 Shawwal 1445 = 10 April 2024 (Umm al-Qura).
+    assert to_days(hd(1445, 9, 1)) == Option.Some(std.time.days_from_civil(std.time.date(2024, 3, 11)?))
+    assert to_days(hd(1445, 10, 1)) == Option.Some(std.time.days_from_civil(std.time.date(2024, 4, 10)?))
+}
+
+test "a sighting adjustment shifts both ways and undoes itself" {
+    verify.property(seed: 11, trials: 4000) { mut t =>
+        let day: i64 = t.pick(200000).to_i64() - 120000
+        let adj: i64 = t.pick(5).to_i64() - 2
+        match from_days(day, adj) {
+            .Some(h) => from_days(day + adj) == Option.Some(h) && to_days(h, adj) == Option.Some(day),
+            .None => day + adj < year_start(1),
+        }
+    }
+}
+
+test "day 30 of a short month and dates before the Hijra are refused" {
+    assert month_len(1447, 7) == 30 || to_days(hd(1447, 7, 30)) is .None
+    assert from_days(year_start(1) - 1) is .None
+    assert from_days(year_start(1)) == Option.Some(hd(1, 1, 1))
+}
+
+test "occasions fall on their days, and no fast is suggested on a feast" {
+    assert occasion(hd(1447, 9, 1), 3) is .Ramadan
+    assert occasion(hd(1447, 12, 9), 2) is .Arafah
+    assert occasion(hd(1447, 1, 10), 5) is .Ashura
+    assert occasion(hd(1447, 4, 14), 0) is .WhiteDay
+    assert occasion(hd(1447, 4, 2), 5) is .Friday
+    for wd in 0..7 {
+        assert !is_fast(occasion(hd(1447, 10, 1), wd))
+        for d: u8 in 10u8..14u8 { assert !is_fast(occasion(hd(1447, 12, d), wd)) }
+    }
+}

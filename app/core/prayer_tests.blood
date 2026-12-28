@@ -1,0 +1,109 @@
+/// Prayer times and Hijri dates against published tables, and over the whole globe.
+namespace azkar.prayer
+
+priv struct Known { city: str, lat: f64, lon: f64, method: u64, zone: i64, days: i64, clock: [i64; 6], hijri: [u32; 3] }
+
+/// Minutes after local midnight. Published by api.aladhan.com and fetched once while writing this test,
+/// except Asr: that service strays up to 3 minutes from the definition (shadow = object + noon shadow),
+/// so Asr comes from simulating the definition with the Astronomical Almanac's sun, not this engine's.
+const KNOWN: [Known; 27] = [
+    Known { city: "Cairo 15-01-2026", lat: 30.0444, lon: 31.2357, method: 0, zone: 7200, days: 20468, clock: [321, 412, 724, 898, 1037, 1119], hijri: [1447, 7, 26] },
+    Known { city: "Cairo 10-04-2026", lat: 30.0444, lon: 31.2357, method: 0, zone: 7200, days: 20553, clock: [244, 334, 716, 930, 1099, 1179], hijri: [1447, 10, 22] },
+    Known { city: "Cairo 01-07-2026", lat: 30.0444, lon: 31.2357, method: 0, zone: 10800, days: 20635, clock: [252, 357, 779, 995, 1200, 1293], hijri: [1448, 1, 16] },
+    Known { city: "Cairo 20-10-2026", lat: 30.0444, lon: 31.2357, method: 0, zone: 10800, days: 20746, clock: [333, 420, 760, 953, 1099, 1177], hijri: [1448, 5, 9] },
+    Known { city: "Makkah 15-01-2026", lat: 21.4225, lon: 39.8262, method: 1, zone: 10800, days: 20468, clock: [341, 421, 750, 938, 1079, 1169], hijri: [1447, 7, 26] },
+    Known { city: "Makkah 10-04-2026", lat: 21.4225, lon: 39.8262, method: 1, zone: 10800, days: 20553, clock: [288, 366, 742, 947, 1118, 1208], hijri: [1447, 10, 22] },
+    Known { city: "Makkah 01-07-2026", lat: 21.4225, lon: 39.8262, method: 1, zone: 10800, days: 20635, clock: [254, 342, 745, 944, 1147, 1237], hijri: [1448, 1, 16] },
+    Known { city: "Makkah 20-10-2026", lat: 21.4225, lon: 39.8262, method: 1, zone: 10800, days: 20746, clock: [302, 378, 725, 925, 1072, 1162], hijri: [1448, 5, 9] },
+    Known { city: "London 15-01-2026", lat: 51.5074, lon: -0.1278, method: 2, zone: 0, days: 20468, clock: [359, 480, 730, 842, 981, 1095], hijri: [1447, 7, 26] },
+    Known { city: "London 10-04-2026", lat: 51.5074, lon: -0.1278, method: 2, zone: 3600, days: 20553, clock: [251, 376, 782, 1005, 1189, 1305], hijri: [1447, 10, 22] },
+    Known { city: "London 01-07-2026", lat: 51.5074, lon: -0.1278, method: 2, zone: 3600, days: 20635, clock: [154, 288, 784, 1046, 1281, 1408], hijri: [1448, 1, 16] },
+    Known { city: "London 20-10-2026", lat: 51.5074, lon: -0.1278, method: 2, zone: 3600, days: 20746, clock: [341, 453, 765, 924, 1077, 1182], hijri: [1448, 5, 9] },
+    Known { city: "NewYork 15-01-2026", lat: 40.7128, lon: -74.006, method: 3, zone: -18000, days: 20468, clock: [358, 438, 726, 874, 1013, 1094], hijri: [1447, 7, 26] },
+    Known { city: "NewYork 10-04-2026", lat: 40.7128, lon: -74.006, method: 3, zone: -14400, days: 20553, clock: [306, 385, 777, 998, 1170, 1249], hijri: [1447, 10, 22] },
+    Known { city: "NewYork 01-07-2026", lat: 40.7128, lon: -74.006, method: 3, zone: -14400, days: 20635, clock: [230, 329, 780, 1020, 1231, 1330], hijri: [1448, 1, 16] },
+    Known { city: "NewYork 20-10-2026", lat: 40.7128, lon: -74.006, method: 3, zone: -14400, days: 20746, clock: [357, 433, 761, 941, 1088, 1164], hijri: [1448, 5, 9] },
+    Known { city: "Karachi 15-01-2026", lat: 24.8607, lon: 67.0011, method: 4, zone: 18000, days: 20468, clock: [358, 439, 761, 944, 1084, 1164], hijri: [1447, 7, 26] },
+    Known { city: "Karachi 10-04-2026", lat: 24.8607, lon: 67.0011, method: 4, zone: 18000, days: 20553, clock: [297, 375, 753, 962, 1132, 1210], hijri: [1447, 10, 22] },
+    Known { city: "Karachi 01-07-2026", lat: 24.8607, lon: 67.0011, method: 4, zone: 18000, days: 20635, clock: [257, 346, 756, 958, 1166, 1254], hijri: [1448, 1, 16] },
+    Known { city: "Karachi 20-10-2026", lat: 24.8607, lon: 67.0011, method: 4, zone: 18000, days: 20746, clock: [316, 392, 737, 934, 1081, 1157], hijri: [1448, 5, 9] },
+    Known { city: "Jakarta 15-01-2026", lat: -6.2088, lon: 106.8456, method: 2, zone: 25200, days: 20468, clock: [274, 349, 722, 927, 1095, 1166], hijri: [1447, 7, 26] },
+    Known { city: "Jakarta 10-04-2026", lat: -6.2088, lon: 106.8456, method: 2, zone: 25200, days: 20553, clock: [285, 354, 714, 912, 1074, 1139], hijri: [1447, 10, 22] },
+    Known { city: "Jakarta 01-07-2026", lat: -6.2088, lon: 106.8456, method: 2, zone: 25200, days: 20635, clock: [289, 363, 716, 919, 1070, 1140], hijri: [1448, 1, 16] },
+    Known { city: "Sydney 15-01-2026", lat: -33.8688, lon: 151.2093, method: 2, zone: 39600, days: 20468, clock: [259, 360, 784, 1009, 1209, 1303], hijri: [1447, 7, 26] },
+    Known { city: "Sydney 10-04-2026", lat: -33.8688, lon: 151.2093, method: 2, zone: 36000, days: 20553, clock: [291, 374, 717, 911, 1059, 1137], hijri: [1447, 10, 22] },
+    Known { city: "Sydney 01-07-2026", lat: -33.8688, lon: 151.2093, method: 2, zone: 36000, days: 20635, clock: [332, 421, 719, 879, 1017, 1101], hijri: [1448, 1, 16] },
+    Known { city: "Sydney 20-10-2026", lat: -33.8688, lon: 151.2093, method: 2, zone: 39600, days: 20746, clock: [280, 368, 760, 979, 1152, 1235], hijri: [1448, 5, 9] },
+]
+
+priv fn place(lat: f64, lon: f64) -> azkar.core.Place {
+    azkar.core.Place { lat: azkar.core.Latitude(lat), lon: azkar.core.Longitude(lon) }
+}
+
+test "times agree with the published tables to the minute or the one beside it" {
+    let far: Vec<str> = []
+    for k in KNOWN {
+        let t: Times = times(k.days, place(k.lat, k.lon), Rules { method: k.method }, k.zone)
+        for i in 0..6 {
+            let clock: i64 = (t.at[i] + k.zone - k.days * DAY) / 60
+            let ours: i64 = if i == 2 { clock - METHODS[k.method].dhuhr_minutes } else { clock }
+            let gap: i64 = ours - k.clock[i]
+            if gap > 1 || gap < -1 { far.push("${k.city} #$i $ours/${k.clock[i]}") }
+        }
+    }
+    assert "${far}" == "[]"
+}
+
+test "the Hijri date agrees with the published one" {
+    for k in KNOWN {
+        let .Some(h) = azkar.hijri.from_days(k.days) else { assert false; return }
+        assert h.year == k.hijri[0] && h.month.to_u32() == k.hijri[1] && h.day.to_u32() == k.hijri[2]
+    }
+}
+
+test "the Hanafi Asr comes later and moves nothing else" {
+    let p: azkar.core.Place = place(30.0444, 31.2357)
+    let a: Times = times(20454, p, Rules {}, 7200)
+    let b: Times = times(20454, p, Rules { hanafi: true }, 7200)
+    for i in 0..6 { assert if i == 3 { b.at[i] > a.at[i] + 1800 } else { b.at[i] == a.at[i] } }
+}
+
+test "minute adjustments move one prayer, and Isha waits two hours in Ramadan" {
+    let p: azkar.core.Place = place(21.4225, 39.8262)
+    let a: Times = times(20454, p, Rules { method: 1 }, 10800)
+    let b: Times = times(20454, p, Rules { method: 1, offsets: [0, 0, 0, 0, 0, -3], ramadan: true }, 10800)
+    assert a.at[5] - a.at[4] == 5400 && b.at[5] - b.at[4] == 7200 - 180 && a.at[0] == b.at[0]
+}
+
+test "Qibla bearings point the way they should" {
+    // Published bearings: Cairo 136, London 119, New York 58, Jakarta 295, Sydney 277.
+    let cases: [(f64, f64, f64); 5] = [(30.0444, 31.2357, 136.0), (51.5074, -0.1278, 119.0), (40.7128, -74.0060, 58.5), (-6.2088, 106.8456, 295.0), (-33.8688, 151.2093, 277.5)]
+    for c in cases { assert std.f64.abs(qibla(place(c.0, c.1)) - c.2) < 1.0 }
+    assert kaaba_km(place(21.4225241, 39.8261818)) < 0.01
+    assert std.f64.abs(kaaba_km(place(30.0444, 31.2357)) - 1285.0) < 15.0
+}
+
+test "everywhere, every day, the six times exist, in order, near their own date" {
+    verify.property(seed: 0x5A1A7, trials: 3000) { mut t =>
+        let lat: f64 = (t.pick(18001).to_f64() - 9000.0) / 100.0
+        let lon: f64 = (t.pick(36001).to_f64() - 18000.0) / 100.0
+        let days: i64 = t.pick(73000).to_i64() - 25000
+        let zone: i64 = std.f64.floor(lon / 15.0 + 0.5).to_i64() * 3600 + (t.pick(5).to_i64() - 2) * 1800
+        let rules: Rules = Rules { method: t.pick(5), hanafi: t.pick(2) == 1, ramadan: t.pick(2) == 1 }
+        let x: Times = times(days, place(lat, lon), rules, zone)
+        let ok: bool = true
+        for i in 1..6 { if x.at[i] <= x.at[i - 1] { ok = false } }
+        let noon: i64 = x.at[2] + zone - days * DAY
+        ok && noon > 9 * 3600 && noon < 15 * 3600 && x.at[5] - x.at[0] < DAY
+    }
+}
+
+test "the next prayer is always ahead and never sunrise" {
+    verify.property(seed: 7, trials: 1500) { mut t =>
+        let days: i64 = 20000 + t.pick(4000).to_i64()
+        let here: azkar.core.Place = place((t.pick(12001).to_f64() - 6000.0) / 100.0, 31.0)
+        let now: i64 = days * DAY - 7200 + t.pick(86400).to_i64()
+        let n: Next = next(times(days - 1, here, Rules {}, 7200), times(days, here, Rules {}, 7200), times(days + 1, here, Rules {}, 7200), now)
+        n.at > now && n.previous <= now && n.previous > now - DAY && n.prayer != SUNRISE
+    }
+}

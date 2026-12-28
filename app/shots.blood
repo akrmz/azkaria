@@ -1,0 +1,314 @@
+/// Developer tool: draws every page off screen into `build/shots`, on a made-up day.
+/// Run with `blood run app/shots.blood` from the project folder.
+namespace azkar.shots
+
+const DAY_NOON: i64 = 1789815600
+
+priv fn shot(name: str, move t: azkar.view.Top) needs { ui.WindowHost } {
+    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(.Scale1x)
+    defer r.close()
+    azkar.view.fonts(mut r, "assets")
+    r.set_idle_wait_ms(0)
+    let id: azkar.view.Win = if t.a.main_open { .Main } else if t.a.s.pill { .Pill } else { .Toast(t.a.toast_seq) }
+    let from: u64 = 0
+    // Long enough for the springs to settle.
+    let frames: u64 = 0
+    loop {
+        frames += 1
+        if frames == 3 { from = r.now_ns() }
+        let _ = r.next(mut t, { t, mut sh => azkar.view.frames(t, mut sh) }, { id, t, mut v => azkar.view.draw(id, t, mut v) }, { mut _t, move _e, mut _c => {} })
+        if frames > 12 && r.now_ns() - from > 1500000000 { break }
+        r.invalidate_all()
+    }
+    let _ = r.with_window(id) { mut w => let _ = w.screenshot("build/shots/$name.png") }
+}
+
+/// Draws the lines of `build/lines.txt`, twenty to a picture, to compare with another text engine.
+priv fn draw_lines() needs { ui.WindowHost, std.sys.Fs } {
+    let raw: str = std.sys.Fs.read_text("build/lines.txt") ?? ""
+    let all: Vec<str> = raw.split("\n")
+    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(.Scale1x)
+    defer r.close()
+    azkar.view.fonts(mut r, "assets")
+    r.set_idle_wait_ms(0)
+    let t: azkar.view.Top = top(DAY_NOON)
+    let page: u64 = 0
+    while page * 20 < all.len() {
+        for _ in 0..3 {
+            let _ = r.next(mut t, { t, mut sh => azkar.view.frames(t, mut sh) }, { _id, _t, mut v =>
+                let st: ui.StyleId = v.style(ui.Style { direction: .RightToLeft, bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) })
+                v.col("p$page", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v =>
+                    for i in 0..20 {
+                        if page * 20 + i >= all.len() { break }
+                        let line: ui.StyleId = v.style(ui.Style { font: ui.Font { size_pt: 20.0, face: azkar.view.NASKH, explicit_face: true, align: .Right }, color: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+                        v.text_box("l$i", all[page * 20 + i], .Fill, .Fixed(38.0), line)
+                    }
+                }
+            }, { mut _t, move _e, mut _c => {} })
+            r.invalidate_all()
+        }
+        let _ = r.with_window(.Main) { mut w => let _ = w.screenshot("build/shots/lines$page.png") }
+        page = page + 1
+    }
+}
+
+/// Splits every naskh text at many widths and sizes, as the painter does, and answers how many lost
+/// a word or had a line wider than its box.
+priv fn lost(t: ui.engine.HostText, all: Vec<str>, sizes: [f32], leads: [f32], widths: [f32], face: u8, mut note: Vec<str>) -> (u64, u64) needs { ui.WindowHost } {
+    let tried: u64 = 0
+    let bad: u64 = 0
+    for s in all {
+        let bytes: Vec<u8> = std.bytes.of_str(s)
+        let n: u32 = bytes.len().to_u32()
+        for size in sizes {
+            for lead in leads {
+                let font: ui.Font = ui.Font { size_pt: size, face, explicit_face: true, line_height: size * lead, trim_line_height: false }
+                for width in widths {
+                    // As layout does: text that fits and has no line break is measured as one line, the rest is wrapped.
+                    let one: ui.engine.GlyphMetrics = t.line(font, bytes.clone(), 0, n)
+                    let m: ui.engine.GlyphMetrics = if one.w <= width && !s.contains("\n") { one } else { t.wrap(font, bytes.clone(), 0, n, width) }
+                    let style: u32 = 0x80000000u32 | ((size * lead * 16.0).to_u32() << 19u32)
+                    let run: ui.engine.TextRun = ui.engine.TextRun {
+                        rect: std.simd.f32x4.from_array([0.0, 0.0, m.w, m.h]),
+                        clip: std.simd.f32x4.from_array([std.f32.from_bits(ui.engine.NO_CLIP), std.f32.from_bits(style), 0.0, 0.0]),
+                        byte_off: 0, byte_len: n, size_milli: (size * 16.0).to_u16(), face,
+                        align: ui.engine.RUN_BANDED | ui.engine.RUN_CLIP_INDEX, rgba: [0, 0, 0, 255],
+                        shift: std.simd.f32x2.from_array([0.0, 0.0]), loose: 0.0, fade_y: 0.0,
+                    }
+                    let runs: Vec<ui.engine.TextRun> = [run]
+                    let lines: Vec<ui.engine.TextRun> = []
+                    let split: bool = ui.engine.expand_single_line_runs(t, runs.view_of(), bytes.view_of(), [], 16384.0, 65536, mut lines)
+                    let end: u32 = n
+                    let wide: bool = false
+                    let widest: f32 = 0.0
+                    if split {
+                        end = 0
+                        for l in lines {
+                            end = l.byte_off + l.byte_len
+                            let w: f32 = t.line(font, bytes.clone(), l.byte_off, l.byte_len).w
+                            if w > widest { widest = w }
+                            if w > m.w + 1.0 { wide = true }
+                        }
+                    }
+                    tried = tried + 1
+                    if end != n || wide {
+                        bad = bad + 1
+                        note.push("size $size lead $lead width $width: box ${m.w}, one line ${one.w}, end $end of $n, lines ${lines.len()}, widest $widest: $s")
+                    }
+                }
+            }
+        }
+    }
+    (tried, bad)
+}
+
+/// Every text the azkar pages set in naskh.
+priv fn naskh_texts() -> Vec<str> {
+    let all: Vec<str> = []
+    for z in azkar.content.ZIKR { all.push(z.text.clone()) }
+    for y in azkar.content.AYAT { all.push(azkar.ar.mushaf(y.text)) }
+    for n in azkar.content.NAMES { all.push(n.name.clone()) }
+    all
+}
+
+/// One of `parts` shares of the mushaf's pages, or of the tafsir, as the reader sets them.
+priv fn book_texts(tafsir: bool, part: u64, parts: u64) -> Vec<str> needs { std.sys.Fs } {
+    let b: azkar.quran.Book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? "")
+    let all: Vec<str> = []
+    if tafsir { for i in 0..b.tafsir.len() { if i % parts == part { all.push(b.tafsir[i].clone()) } }; return all }
+    for p in 0..604 {
+        if p % parts != part { continue }
+        let r: (u64, u64) = azkar.quran.on_page(p.to_i64() + 1)
+        let text: str = ""
+        for i in r.0..r.1 { if i > r.0 { text.push(" ") }; text.push(b.numbered(i)) }
+        all.push(text)
+    }
+    all
+}
+
+/// Runs `lost` with the app's own fonts. `what` is `words`, `leaves` or `tafsir`.
+priv fn check_words(what: str, part: u64, parts: u64) -> u64 needs { ui.WindowHost, std.sys.Fs } {
+    let r: ui.app.Runner<azkar.view.Win, azkar.view.Ev> = ui.app.Runner.open_headless<azkar.view.Win, azkar.view.Ev>(.Scale1x)
+    defer r.close()
+    azkar.view.fonts(mut r, "assets")
+    let t: azkar.view.Top = top(DAY_NOON)
+    let _ = r.next(mut t, { t, mut sh => azkar.view.frames(t, mut sh) }, { id, t, mut v => azkar.view.draw(id, t, mut v) }, { mut _t, move _e, mut _c => {} })
+    let sum: (u64, u64) = (0, 1)
+    let note: Vec<str> = []
+    let _ = r.with_window(.Main) { mut w => 
+        sum = if what == "leaves" { lost(w.host_text(), book_texts(false, part, parts), [21.0, 27.0, 42.0], [2.15], [576.0, 794.0, 846.0], azkar.view.NASKH, mut note) }
+            else if what == "tafsir" { lost(w.host_text(), book_texts(true, part, parts), [13.0, 16.0, 20.5], [1.85], [590.0, 860.0], azkar.view.UI, mut note) }
+            else { lost(w.host_text(), naskh_texts(), [20.0, 23.0, 25.0, 28.0, 35.0, 47.0], [1.9, 2.4], [300.0, 412.0, 517.0, 640.0, 803.0, 860.0], azkar.view.NASKH, mut note) }
+    }
+    let out: str = "texts split: ${sum.0}, with a lost word or a line too wide: ${sum.1}\n"
+    for s in note { out = "$out$s\n" }
+    let _ = std.sys.Fs.write_atomic("build/$what$part.txt", std.bytes.of_str(out)) ?? ()
+    sum.1
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+    let _ = std.sys.Fs.make_dir_all("build/shots") ?? ()
+    let want: Vec<str> = std.os.args()
+    provide { ui.WindowHost } {
+        if want.len() == 1 && want[0] == "words" { return if check_words("words", 0, 1) == 0 { 0 } else { 1 } }
+        // `leaves 0 4` and `tafsir 0 4`: the first of four parts.
+        if want.len() == 3 && (want[0] == "leaves" || want[0] == "tafsir") { return if check_words(want[0], std.text.parse_u64(want[1]) ?? 0, std.text.parse_u64(want[2]) ?? 1) == 0 { 0 } else { 1 } }
+        // `fit 0 4`: the first of four parts.
+        if want.len() == 3 && want[0] == "fit" { return if check_fit(std.text.parse_u64(want[1]) ?? 0, std.text.parse_u64(want[2]) ?? 1) == 0 { 0 } else { 1 } }
+        if want.len() == 1 && want[0] == "lines" { draw_lines(); return 0 }
+        if want.len() == 1 && want[0] == "zones" {
+            // What Windows says of every city's zone, every five days, to compare with another database.
+            let out: str = ""
+            provide { azkar.host.Win32, azkar.host.Desktop.Win32 } {
+                for c in azkar.content.CITIES {
+                    out.push("${c.name}|${c.zone}")
+                    for i: i64 in 0i64..210i64 { out.push("|${(azkar.host.Desktop.zone_at(c.zone, 1767268800 + i * 432000) ?? 999999) / 60}") }
+                    out.push("\n")
+                }
+                out.push("pc|${(azkar.host.Desktop.zone_at("", 1767268800) ?? 999999) / 60}|${(azkar.host.Desktop.zone_at("No Such Time", 1767268800) ?? 999999) / 60}\n")
+            }
+            let _ = std.sys.Fs.write_atomic("build/zones.txt", std.bytes.of_str(out)) ?? ()
+            return 0
+        }
+        let pages: [(str, azkar.app.Page); 9] = [("home", .Home), ("azkar", .Azkar), ("prayer", .Prayer), ("calendar", .Calendar), ("tasbih", .Tasbih), ("quran", .Quran), ("zakat", .Zakat), ("qadaa", .Qadaa), ("names", .Names)]
+        for p in pages { if wanted(want, p.0) { let t = top(DAY_NOON); t.a.update(.Go(p.1)); if p.1 is .Home { t.a.update(.Companion) }
+            shot(p.0, move t)
+        } }
+        for i in 0..5 { if wanted(want, "settings$i") { let t = top(DAY_NOON); t.a.update(.Go(.Settings)); t.a.update(.SettingsTab(i)); shot("settings$i", move t) } }
+        for i in 0..6 {
+            if !wanted(want, "sky$i") { continue }
+            let t = top(DAY_NOON)
+            let at: i64 = t.a.today.at[i] + 1500
+            t = top(at)
+            t.a.update(.Set { knob: .Companion, to: (i % 4).to_i64() })
+            shot("sky$i", move t)
+        }
+        if wanted(want, "reader") { let t = top(DAY_NOON); t.a.update(.OpenCat(0)); t.a.update(.Step(5)); t.a.update(.Count); shot("reader", move t) }
+        if wanted(want, "night") { let t = top(DAY_NOON + 36000); t.a.update(.OpenCat(1)); t.a.update(.Count); shot("night", move t) }
+        if wanted(want, "khushu") { let t = top(DAY_NOON + 36000); t.a.update(.OpenCat(1)); t.a.update(.Step(4)); t.a.update(.Khushu); shot("khushu", move t) }
+        if wanted(want, "toast") {
+            let t = top(DAY_NOON)
+            t.a.toast = .Zikr { id: t.a.items[8].id, left: 3 }
+            t.a.main_open = false
+            shot("toast_zikr", move t)
+            let u = top(DAY_NOON)
+            u.a.toast = .Adhan { prayer: 1, at: u.a.today.at[2], late: false }
+            u.a.engine.audio = .Playing(1)
+            u.a.main_open = false
+            shot("toast_adhan", move u)
+            let w = top(DAY_NOON)
+            w.a.toast = .Note { title: "صيام الغد", body: "غدًا الاثنين، لمن أراد الصيام", go: .Tick }
+            w.a.main_open = false
+            shot("toast_note", move w)
+        }
+        let few: [(str, azkar.app.Page); 5] = [("s_home", .Home), ("s_prayer", .Prayer), ("s_tasbih", .Tasbih), ("s_settings", .Settings), ("s_qadaa", .Qadaa)]
+        for p in few { if wanted(want, p.0) {
+            let t = top(DAY_NOON)
+            t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 }
+            t.a.update(.Go(p.1))
+            shot(p.0, move t)
+        } }
+        if wanted(want, "s_reader") {
+            let t = top(DAY_NOON)
+            t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 }
+            t.a.update(.OpenCat(0))
+            shot("s_reader", move t)
+        }
+        if wanted(want, "reviewed") {
+            // The longest passage, the entry with the longest note at the smallest window, and the note under the Names.
+            let long = top(DAY_NOON); long.a.update(.OpenCat(3)); long.a.update(.Step(3)); shot("r_long", move long)
+            let note = top(DAY_NOON)
+            note.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 }
+            note.a.update(.OpenCat(0)); note.a.update(.Step(10)); shot("r_note", move note)
+            let few = top(DAY_NOON); few.a.update(.Go(.Names)); few.a.fields[azkar.app.F_NAMES] = "الصبور"; shot("r_names", move few)
+        }
+        if wanted(want, "cards") {
+            // Every zikr short enough to be shown in a card.
+            let t = top(DAY_NOON)
+            let ids: Vec<i64> = []
+            for z in t.a.items { if z.text.len() < 230 { ids.push(z.id) } }
+            for id in ids {
+                let u = top(DAY_NOON)
+                u.a.toast = .Zikr { id, left: 3 }
+                u.a.main_open = false
+                shot("card$id", move u)
+            }
+        }
+        if wanted(want, "ikhlas") {
+            for i in 0..3 {
+                let t = top(DAY_NOON)
+                t.a.s.font_step = i
+                t.a.update(.OpenCat(0))
+                t.a.update(.Step(1))
+                shot("ikhlas$i", move t)
+            }
+        }
+        for small in [false, true] {
+            // The month's table, the city whose clock is not the computer's, and the end of long pages.
+            let tag: str = if small { "s_" } else { "" }
+            if !wanted(want, "${tag}table") { continue }
+            let t = top(DAY_NOON)
+            if small { t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 } } else { t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 1920.0, h: 2000.0 }  }
+            t.a.pc_zone = t.a.zone - 19800
+            t.a.update(.Go(.Prayer))
+            t.a.update(.Timetable)
+            for i: i64 in 0i64..azkar.app.TABLE_DAYS { t.a.table.push(azkar.app.TableDay { day: t.a.day + i, zone: t.a.zone, t: azkar.engine.times_on(t.a.s, t.a.day + i, t.a.zone) }) }
+            shot("${tag}table", move t)
+        }
+        if wanted(want, "away") { let t = top(DAY_NOON); t.a.pc_zone = t.a.zone + 7200; shot("away", move t) }
+        if wanted(want, "dua") {
+            let t = top(DAY_NOON)
+            t.a.toast = .Zikr { id: azkar.app.DUA_AFTER, left: 1 }
+            t.a.main_open = false
+            shot("dua", move t)
+        }
+        if wanted(want, "voices") {
+            let t = top(DAY_NOON)
+            t.a.voices = ["الشيخ محمد رفعت.mp3", "Makkah fajr.mp3"]
+            t.a.s.voice = "الشيخ محمد رفعت.mp3"
+            t.a.s.fajr = "Makkah fajr.mp3"
+            t.a.update(.Go(.Settings))
+            t.a.update(.SettingsTab(1))
+            shot("voices", move t)
+        }
+        // The pages of the Quran, from the same scenes the fit check uses, at the smallest window.
+        for i in 0..85 {
+            if !wanted(want, "scenes") && !wanted(want, "scene$i") { continue }
+            let t = top(DAY_NOON)
+            t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 }
+            let _ = stage(i, azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? ""), mut t)
+            shot("scene$i", move t)
+            if want.len() < 9 && (i > 29 && i < 42 || i > 57) {
+                // The same at night in a wide window.
+                let u = top(DAY_NOON + 36000)
+                u.first_w = 1880.0
+                u.first_h = 1000.0
+                let _ = stage(i, azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", std.sys.Fs.read_text("assets/quran/muyassar.txt") ?? ""), mut u)
+                u.a.s.font_step = 3
+                shot("wide$i", move u)
+            }
+        }
+        if wanted(want, "pill") { let t = top(DAY_NOON); t.a.main_open = false; t.a.s.pill = true; shot("pill", move t) }
+        0
+    }
+}
+
+priv fn wanted(want: Vec<str>, name: str) -> bool {
+    if want.len() == 0 { return true }
+    for w in want { if w == name { return true } }
+    false
+}
+
+/// Cairo with some progress made.
+priv fn top(now: i64) -> azkar.view.Top {
+    let s: azkar.core.Settings = azkar.core.Settings {}.clean()
+    let a: azkar.app.App = azkar.app.App.start(move s, azkar.engine.Fired {}, azkar.store.builtin(), now, 10800)
+    a.update(.OpenCat(1))
+    for _ in 0..12 { a.update(.Count) }
+    a.update(.Pages(45))
+    for _ in 0..21 { a.update(.Bead) }
+    a.update(.Go(.Home))
+    a.out = []
+    a.pending = []
+    azkar.view.Top { a: move a, area: azkar.host.Area { x: 0.0, y: 0.0, w: 1920.0, h: 1040.0 } }
+}

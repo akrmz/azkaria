@@ -1,0 +1,142 @@
+/// The reciters whose recordings the user can download, and where each verse of theirs is: one mp3
+/// for every verse, from EveryAyah.com, kept in the user's own folder.
+namespace azkar.recite
+
+pub struct Reciter { folder: str, name: str, style: str, mb: u64 }
+
+/// `mb` is the whole Quran as EveryAyah packs it, seen on 2026-12-28.
+pub const RECITERS: [Reciter; 19] = [
+    Reciter { folder: "Husary_64kbps", name: "محمود خليل الحصري", style: "مرتّل", mb: 1173 },
+    Reciter { folder: "Minshawy_Murattal_128kbps", name: "محمد صديق المنشاوي", style: "مرتّل", mb: 1590 },
+    Reciter { folder: "Abdul_Basit_Murattal_64kbps", name: "عبد الباسط عبد الصمد", style: "مرتّل", mb: 863 },
+    Reciter { folder: "mahmoud_ali_al_banna_32kbps", name: "محمود علي البنا", style: "مرتّل", mb: 366 },
+    Reciter { folder: "Alafasy_64kbps", name: "مشاري راشد العفاسي", style: "مرتّل", mb: 824 },
+    Reciter { folder: "Abdurrahmaan_As-Sudais_64kbps", name: "عبد الرحمن السديس", style: "مرتّل", mb: 583 },
+    Reciter { folder: "Saood_ash-Shuraym_64kbps", name: "سعود الشريم", style: "مرتّل", mb: 509 },
+    Reciter { folder: "Maher_AlMuaiqly_64kbps", name: "ماهر المعيقلي", style: "مرتّل", mb: 585 },
+    Reciter { folder: "Ghamadi_40kbps", name: "سعد الغامدي", style: "مرتّل", mb: 425 },
+    Reciter { folder: "Yasser_Ad-Dussary_128kbps", name: "ياسر الدوسري", style: "مرتّل", mb: 1433 },
+    Reciter { folder: "Hudhaify_64kbps", name: "علي الحذيفي", style: "مرتّل", mb: 816 },
+    Reciter { folder: "Muhammad_Ayyoub_64kbps", name: "محمد أيوب", style: "مرتّل", mb: 890 },
+    Reciter { folder: "Abu_Bakr_Ash-Shaatree_64kbps", name: "أبو بكر الشاطري", style: "مرتّل", mb: 729 },
+    Reciter { folder: "Hani_Rifai_64kbps", name: "هاني الرفاعي", style: "مرتّل", mb: 701 },
+    Reciter { folder: "Nasser_Alqatami_128kbps", name: "ناصر القطامي", style: "مرتّل", mb: 1126 },
+    Reciter { folder: "ahmed_ibn_ali_al_ajamy_128kbps", name: "أحمد بن علي العجمي", style: "مرتّل", mb: 1436 },
+    Reciter { folder: "Husary_Muallim_128kbps", name: "محمود خليل الحصري", style: "المصحف المعلّم", mb: 2626 },
+    Reciter { folder: "Minshawy_Mujawwad_64kbps", name: "محمد صديق المنشاوي", style: "مجوّد", mb: 1649 },
+    Reciter { folder: "Abdul_Basit_Mujawwad_128kbps", name: "عبد الباسط عبد الصمد", style: "مجوّد", mb: 3236 },
+]
+
+const SITE: str = "https://everyayah.com/data"
+
+priv fn three(n: u64) -> str { if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" } }
+
+/// The folder of a surah (counted from 0), inside the user's.
+pub fn folder(reciter: u64, surah: u64) -> str { "recitations/${RECITERS[reciter].folder}/${three(surah + 1)}" }
+
+/// The file of a verse, inside the user's folder.
+pub fn file(reciter: u64, ix: u64) -> str {
+    let p: (u64, u64) = azkar.quran.place(ix)
+    "${folder(reciter, p.0 - 1)}/${three(p.0)}${three(p.1)}.mp3"
+}
+
+/// The reciter's basmala, said before the surahs that open with it.
+pub fn basmala(reciter: u64) -> str { "recitations/${RECITERS[reciter].folder}/basmala.mp3" }
+
+/// Whether the recording of verse `ix` needs the basmala before it: the files of a surah's first
+/// verse leave it out. In al-Fatiha it is a verse, and at-Tawbah has none.
+pub fn opens(ix: u64) -> bool {
+    let p: (u64, u64) = azkar.quran.place(ix)
+    p.1 == 1 && p.0 != 1 && p.0 != 9
+}
+
+/// What to download for a surah, from the ayah wanted first on, and then the ones before it.
+pub fn list(reciter: u64, surah: u64, first: u64, data: str) -> str {
+    let all: u64 = azkar.content.SURAHS[surah].ayat.to_u64()
+    let base: str = "$SITE/${RECITERS[reciter].folder}"
+    let out: str = "$base/001001.mp3\t$data/${basmala(reciter)}\n"
+    let from: u64 = if first < 1 || first > all { 1 } else { first }
+    for i in 0..all {
+        let name: str = "${three(surah + 1)}${three((from - 1 + i) % all + 1)}.mp3"
+        out.push("$base/$name\t$data/${folder(reciter, surah)}/$name\n")
+    }
+    out
+}
+
+/// About how large a surah is, in megabytes: its share of the pages.
+pub fn megabytes(reciter: u64, surah: u64) -> u64 {
+    let at: i64 = azkar.content.SURAHS[surah].page.to_i64()
+    let to: i64 = if surah < 113 { azkar.content.SURAHS[surah + 1].page.to_i64() } else { 605 }
+    let halves: u64 = if to > at { (to - at).to_u64() * 2 } else { 1 }
+    let mb: u64 = RECITERS[reciter].mb * halves / 1208
+    if mb < 1 { 1 } else { mb }
+}
+
+pub fn size(mb: u64) -> str { if mb < 1000 { "${azkar.ar.num(mb)} م.ب" } else { "${azkar.ar.num(mb / 1024)}٫${azkar.ar.num(mb % 1024 * 10 / 1024)} ج.ب" } }
+
+/// What the player does now. `verse` is the one being recited.
+pub struct Player {
+    on: bool = false
+    verse: u64 = 0
+    /// The basmala is said first.
+    intro: bool = false
+    /// How many times the verse has been heard.
+    heard: u64 = 0
+    /// A sound of ours is playing or held.
+    sounding: bool = false
+    paused: bool = false
+    /// Its file is still on the way.
+    waiting: bool = false
+}
+
+pub fn Player.start(mut p: Player, ix: u64) {
+    p.on = true
+    p.verse = ix
+    p.intro = opens(ix)
+    p.heard = 0
+    p.sounding = false
+    p.paused = false
+    p.waiting = false
+}
+
+/// After the end of a surah: 0 the next one, 1 stop, 2 the same again.
+pub const ENDS: [str; 3] = ["السورة التالية", "توقف", "أعد السورة"]
+pub const REPEATS: [u64; 5] = [1, 2, 3, 5, 10]
+
+/// One recording has ended. False when nothing is left to recite.
+pub fn Player.next(mut p: Player, repeat: u64, after: u64) -> bool {
+    p.sounding = false
+    if p.intro { p.intro = false; return true }
+    p.heard += 1
+    if p.heard < repeat { return true }
+    p.heard = 0
+    let at: (u64, u64) = azkar.quran.place(p.verse)
+    if at.1 < azkar.content.SURAHS[at.0 - 1].ayat.to_u64() { p.verse += 1; return true }
+    if after == 2 { p.verse -= at.1 - 1; p.intro = opens(p.verse); return true }
+    if after == 1 || p.verse + 1 >= azkar.quran.VERSES { p.on = false; return false }
+    p.verse += 1
+    p.intro = opens(p.verse)
+    true
+}
+
+test "a surah's list starts with the verse wanted, has every verse once, and the basmala" {
+    let l: Vec<str> = list(4, 111, 3, "/d").lines()
+    assert l.len() == 5 && l[0] == "https://everyayah.com/data/Alafasy_64kbps/001001.mp3\t/d/recitations/Alafasy_64kbps/basmala.mp3"
+    assert l[1].ends_with("/112/112003.mp3") && l[2].ends_with("/112/112004.mp3") && l[3].ends_with("/112/112001.mp3") && l[4].ends_with("/112/112002.mp3")
+    assert list(0, 1, 286, "/d").lines().len() == 287 && file(4, 0) == "recitations/Alafasy_64kbps/001/001001.mp3" && file(4, 6235).ends_with("/114/114006.mp3")
+    assert opens(7) && !opens(0) && !opens(8) && !opens(azkar.quran.verse(9, 1) ?? 7)
+}
+
+test "the player repeats, goes on to the next surah, stops or starts the surah again" {
+    let p: Player = Player {}
+    p.start(azkar.quran.verse(112, 4) ?? 0)
+    assert !p.intro && p.next(2, 0) && azkar.quran.place(p.verse) == (112, 4)
+    assert p.next(2, 0) && azkar.quran.place(p.verse) == (113, 1) && p.intro
+    assert p.next(1, 0) && azkar.quran.place(p.verse) == (113, 1) && !p.intro
+    p.start(azkar.quran.verse(113, 5) ?? 0)
+    assert p.next(1, 2) && azkar.quran.place(p.verse) == (113, 1) && p.intro
+    p.start(azkar.quran.verse(113, 5) ?? 0)
+    assert !p.next(1, 1) && !p.on
+    p.start(6235)
+    assert !p.next(1, 0) && !p.on
+}

@@ -1,0 +1,116 @@
+/// One file with everything the user has done and added, to move to another computer. Recordings are
+/// not in it; they are files the user already has.
+namespace azkar.app
+
+@derive(std.Json) struct OwnRow { id: i64, cat: i64, repeat: i64, text: str, source: str }
+@derive(std.Json) struct BeadRow { id: i64, text: str, target: i64, total: i64 }
+@derive(std.Json) struct DayRow { day: i64, n: i64 }
+
+@derive(std.Json) struct Backup {
+    app: str = ""
+    version: i64 = 0
+    settings: str = ""
+    own: Vec<OwnRow> = []
+    favs: Vec<i64> = []
+    beads: Vec<BeadRow> = []
+    finished: Vec<DayRow> = []
+    wird: Vec<DayRow> = []
+    qadaa: Vec<i64> = []
+    khatmah: Vec<i64> = []
+}
+
+const MARK: str = "Azkaria"
+/// What the app was called when some backups were made.
+const OLD_MARK: str = "HaqibatAlMuslim"
+const FORMAT: i64 = 1
+
+/// Everything to keep, as the text of the file.
+pub fn App.backup(a: App) -> str {
+    let out: Backup = Backup { app: MARK.clone(), version: FORMAT, settings: a.s.encode(), khatmah: [a.khatmah.start_day, a.khatmah.days, a.khatmah.page, a.khatmah.done_count] }
+    for z in a.items {
+        if z.id >= azkar.store.OWN_IDS { out.own.push(OwnRow { id: z.id, cat: z.cat.to_i64(), repeat: z.repeat.to_i64(), text: z.text.clone(), source: z.source.clone() }) }
+        if z.fav { out.favs.push(z.id) }
+    }
+    for p in a.presets { out.beads.push(BeadRow { id: p.id, text: p.text.clone(), target: p.target, total: p.total }) }
+    for f in a.finished { out.finished.push(DayRow { day: f.0, n: f.1.to_i64() }) }
+    for w in a.wird { out.wird.push(DayRow { day: w.0, n: w.1 }) }
+    for q in a.qadaa { out.qadaa.push(q) }
+    std.json.encode(out)
+}
+
+priv fn within(v: i64, lo: i64, hi: i64) -> i64 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+/// What must be written to bring a backup into this library; `.None` when the text is not one.
+/// Nothing the user has here is lost: the same zikr is not added twice, and a different one that has
+/// the same number gets a new number.
+pub fn App.merge(a: App, text: str) -> Option<(azkar.core.Settings, Vec<azkar.store.Change>)> {
+    let empty: Backup = Backup {}
+    let b: Backup = std.json.decode<Backup>(text) ?? empty
+    if (b.app != MARK && b.app != OLD_MARK) || b.version != FORMAT { return .None }
+    let out: Vec<azkar.store.Change> = []
+    let moved: Map<i64, i64> = Map.new()
+    let next: i64 = azkar.store.OWN_IDS
+    for z in a.items { if z.id >= next { next = z.id + 1 } }
+    for r in b.own { if r.id >= next && r.id < 1000000000 { next = r.id + 1 } }
+    for r in b.own {
+        if r.id < azkar.store.OWN_IDS || r.text.trim().len() == 0 { continue }
+        let id: i64 = r.id
+        let known: bool = false
+        for z in a.items {
+            if z.id >= azkar.store.OWN_IDS && z.text == r.text { id = z.id; known = true }
+        }
+        if !known && a.item_ix(id) is .Some(_) { id = next; next += 1 }
+        moved.insert(r.id, id)
+        if !known { out.push(.Own(azkar.store.Item { id, cat: within(r.cat, 0, 9).to_u8(), repeat: within(r.repeat, 1, 10000).to_u32(), text: r.text.clone(), source: r.source.clone(), virtue: "" })) }
+    }
+    for f in b.favs {
+        let id: i64 = f
+        if moved.get_view(f) is .Some(to) { id = to.to_owned() }
+        out.push(.Fav { zikr: id, on: true })
+    }
+    let free: i64 = 100
+    for p in a.presets { if p.id >= free { free = p.id + 1 } }
+    for p in b.beads { if p.id >= free && p.id < 1000000000 { free = p.id + 1 } }
+    for p in b.beads {
+        if p.id < 1 || p.text.trim().len() == 0 { continue }
+        let id: i64 = p.id
+        let total: i64 = within(p.total, 0, 1000000000)
+        let taken: bool = false
+        let found: bool = false
+        for q in a.presets {
+            if q.text == p.text { id = q.id; found = true; if q.total > total { total = q.total } }
+            if q.id == p.id { taken = true }
+        }
+        if !found && taken { id = free; free += 1 }
+        out.push(.PresetSet(azkar.store.Preset { id, text: p.text.clone(), target: within(p.target, 1, 100000), total }))
+    }
+    for f in b.finished { out.push(.Finished { day: f.day, cat: within(f.n, 0, 9).to_u8() }) }
+    for w in b.wird { out.push(.Wird { day: w.day, pages: within(w.n, 0, 604) }) }
+    for i in 0..b.qadaa.len() { if i < 6 { out.push(.Qadaa { kind: i.to_u8(), left: within(b.qadaa[i], 0, 1000000) }) } }
+    if b.khatmah.len() == 4 {
+        out.push(.Khatmah(azkar.tools.Khatmah { start_day: within(b.khatmah[0], 1, a.day), days: within(b.khatmah[1], 1, 365), page: within(b.khatmah[2], 0, 603), done_count: within(b.khatmah[3], 0, 100000), ..a.khatmah }))
+    }
+    .Some((azkar.core.Settings.decode(b.settings), move out))
+}
+
+priv fn restore(mut a: App, path: str) needs { azkar.store.Storage } {
+    let .Some(text) = azkar.store.Storage.read_file(path) else { a.say("تعذرت قراءة الملف"); return }
+    let .Some(got) = a.merge(text) else { a.say("هذا الملف ليس نسخة احتياطية من أذكاريا"); return }
+    flush(mut a)
+    if a.pending.len() > 0 { a.say("تعذر الحفظ على القرص، فلم تُستعد النسخة"); return }
+    try {
+        azkar.store.Storage.save(got.1)?
+        a.adopt(azkar.store.Storage.load(a.day)?)
+    } catch { azkar.store.Failed { .. } => { a.say("تعذر الحفظ على القرص، فلم تُستعد النسخة"); return } }
+    let s: azkar.core.Settings = got.0.clone()
+    // Recordings and the pill's place belong to the computer.
+    if !a.voices.contains(s.voice) { s.voice = "" }
+    if !a.voices.contains(s.fajr) { s.fajr = "" }
+    s.pill_x = a.s.pill_x
+    s.pill_y = a.s.pill_y
+    s.welcomed = true
+    a.s = move s
+    a.changed()
+    note_down(mut a, "settings.json", a.s.encode())
+    a.say("استُعيدت النسخة الاحتياطية")
+}

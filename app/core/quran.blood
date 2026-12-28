@@ -1,0 +1,148 @@
+/// The text of the Quran with its tafsir, and finding one's way in it. Verses are numbered from 0 to
+/// 6235 in the order of the mushaf. The texts are kept exactly as their publishers give them.
+namespace azkar.quran
+
+pub const VERSES: u64 = 6236
+pub const PAGES: i64 = 604
+
+/// Empty until the reader is first opened.
+pub struct Book {
+    verses: Vec<str> = []
+    tafsir: Vec<str> = []
+    /// The verses without marks, for searching; made on the first search.
+    plain: Vec<str> = []
+}
+
+/// The texts of a file with a `surah|ayah|text` on each line; empty when it is not all there.
+fn texts(file: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(VERSES)
+    let surah: u64 = 0
+    let ayah: u64 = 0
+    for l in file.lines() {
+        if l.len() == 0 || l.starts_with("#") { continue }
+        // The line must be the next verse, so a damaged file is never shown.
+        ayah += 1
+        if surah == 0 || ayah > azkar.content.SURAHS[surah - 1].ayat.to_u64() { surah += 1; ayah = 1 }
+        if surah > 114 { return [] }
+        let head: str = "$surah|$ayah|"
+        if !l.starts_with(head) || l.len() == head.len() { return [] }
+        out.push(l[head.len()..l.len()].clone())
+    }
+    if out.len() == VERSES { out } else { [] }
+}
+
+/// Without the tafsir file there is still a Quran to read.
+pub fn open(quran: str, tafsir: str) -> Book {
+    let t: Vec<str> = texts(tafsir)
+    for i in 0..t.len() { if t[i].contains("\\n") { t[i] = t[i].replace("\\n", "\n") } }
+    Book { verses: texts(quran), tafsir: move t }
+}
+
+/// (surah, ayah) of a verse, both counted from 1.
+pub fn place(ix: u64) -> (u64, u64) {
+    let left: u64 = ix
+    for s in 0..114 {
+        let n: u64 = azkar.content.SURAHS[s].ayat.to_u64()
+        if left < n { return (s + 1, left + 1) }
+        left -= n
+    }
+    (114, 6)
+}
+
+/// The verse at a surah and ayah counted from 1.
+pub fn verse(surah: u64, ayah: u64) -> Option<u64> {
+    if surah < 1 || surah > 114 || ayah < 1 || ayah > azkar.content.SURAHS[surah - 1].ayat.to_u64() { return .None }
+    let ix: u64 = ayah - 1
+    for s in 0..surah - 1 { ix += azkar.content.SURAHS[s].ayat.to_u64() }
+    .Some(ix)
+}
+
+/// The last of `starts` that is not after `ix`, counted from 1.
+fn last_start(starts: [u32], ix: u64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = starts.len()
+    while hi - lo > 1 {
+        let mid: u64 = (lo + hi) / 2
+        if starts[mid].to_u64() <= ix { lo = mid } else { hi = mid }
+    }
+    lo + 1
+}
+
+pub fn page_of(ix: u64) -> i64 { last_start(azkar.content.PAGE_START, ix).to_i64() }
+pub fn juz_of(ix: u64) -> i64 { last_start(azkar.content.JUZ_START, ix).to_i64() }
+
+/// The verses of a page: from the first up to, but not including, the second.
+pub fn on_page(page: i64) -> (u64, u64) {
+    let p: u64 = if page < 1 { 0 } else if page > PAGES { 603 } else { page.to_u64() - 1 }
+    (azkar.content.PAGE_START[p].to_u64(), if p == 603 { VERSES } else { azkar.content.PAGE_START[p + 1].to_u64() })
+}
+
+pub fn is_sajda(ix: u64) -> bool {
+    for s in azkar.content.SAJDA { if s.to_u64() == ix { return true } }
+    false
+}
+
+/// `سورة البقرة، الآية ٢٥٥`
+pub fn title(ix: u64) -> str {
+    let p: (u64, u64) = place(ix)
+    "سورة ${azkar.content.SURAHS[p.0 - 1].name}، الآية ${azkar.ar.num(p.1)}"
+}
+
+pub const BASMALA: str = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"
+
+/// A verse as the mushaf shows it. The basmala that opens a surah stands on a line of its own above
+/// it, except in al-Fatiha, where it is the first verse.
+pub fn Book.text(b: Book, ix: u64) -> str {
+    let t: str = azkar.ar.mushaf(b.verses[ix])
+    let p: (u64, u64) = place(ix)
+    if p.1 == 1 && p.0 != 1 && t.starts_with("$BASMALA ") { t[BASMALA.len() + 1..t.len()].clone() } else { t }
+}
+
+/// A verse with its number, and the sign where a quarter of a hizb begins.
+pub fn Book.numbered(b: Book, ix: u64) -> str { "${if b.verses[ix].starts_with("۞ ") { "۞ " } else { "" }}${b.text(ix)} \u{6DD}${azkar.ar.num(place(ix).1)}" }
+
+/// Something a search leads to.
+@derive(Copy, Eq) pub enum Found { Surah(u64), Page(i64), Juz(i64), Verse(u64) }
+
+/// A whole number typed in either set of digits.
+fn number(s: str) -> Option<u64> {
+    let .Some(v) = azkar.ar.parse_num(s) else { return .None }
+    if v < 1.0 || v > 6236.0 || v != std.f64.floor(v) { return .None }
+    .Some(v.to_u64())
+}
+
+/// What the words lead to, at most `most` places, and how many verses have them. Understands a
+/// number (page, juz or surah), a surah's name, a name with an ayah number, and words of a verse.
+pub fn Book.search(mut b: Book, query: str, most: u64) -> (Vec<Found>, u64) {
+    let q: str = azkar.ar.fold(query.trim())
+    let out: Vec<Found> = []
+    if q.len() == 0 { return (out, 0) }
+    if number(q) is .Some(k) {
+        if k <= 604 { out.push(.Page(k.to_i64())) }
+        if k <= 30 { out.push(.Juz(k.to_i64())) }
+        if k <= 114 { out.push(.Surah(k - 1)) }
+        return (out, 0)
+    }
+    // The last word may be the number of an ayah.
+    let words: Vec<str> = q.replace(":", " ").split(" ")
+    words.retain { w => w.len() > 0 }
+    let ayah: u64 = 0
+    if words.len() > 1 { if number(words[words.len() - 1]) is .Some(k) { ayah = k; let _ = words.pop() ?? "" } }
+    if words.len() > 1 && words[0] == "سوره" { let _ = words.remove(0) ?? "" }
+    let name: str = std.text.join(words, " ")
+    for s in 0..114 {
+        let n: str = azkar.ar.fold(azkar.content.SURAHS[s].name)
+        if !n.starts_with(name) && !n.starts_with("ال$name") { continue }
+        if ayah == 0 { out.push(.Surah(s)) } else if verse(s + 1, ayah) is .Some(ix) { out.push(.Verse(ix)) }
+    }
+    // One or two letters are in nearly every verse.
+    if ayah > 0 || q.len() < 5 { return (out, 0) }
+    if b.plain.len() == 0 { for t in b.verses { b.plain.push(azkar.ar.fold(azkar.ar.mushaf(t))) } }
+    let n: u64 = 0
+    for i in 0..b.plain.len() {
+        if !b.plain[i].contains(q) { continue }
+        n += 1
+        if out.len() < most { out.push(.Verse(i)) }
+    }
+    (out, n)
+}
