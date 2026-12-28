@@ -151,6 +151,12 @@ test "a new version is found, checked, and put in place only when nobody is dist
         Seen.add("net done")
         a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
         assert a.job == Job.Update && a.news.stage == .Getting
+        // What is shown while it arrives is of this file, not of the small one before it.
+        Seen.add("net running")
+        a.got = azkar.host.Fetch { state: .Running, bytes: 95, size: 95 }
+        beat(mut a, at(), NOON + 75, 10800)
+        assert a.got.bytes == 0 && a.got.done == 2
+        Seen.add("net done")
         put("$D/update/Azkaria-Setup.exe")?
         a.update(.Host(azkar.host.FETCHED)); perform(mut a, at())
         assert a.news.stage == .Ready && !a.quitting

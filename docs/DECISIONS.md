@@ -100,6 +100,8 @@ SQLite through `bsqlite` for progress, `write_atomic` for settings and the list 
 
 The Windows notification (this found a bug: Windows refused every one, because a large icon was asked for and a small one given), dragging the pill with the mouse pointer, and quiet mode under a full-screen window, with the card following once it closed. Waking and shutting down were sent to the app as messages: nothing was lost.
 
+A surah was downloaded from EveryAyah.com and recited through to its last verse. An older build (1.9.9) found the first release on GitHub, downloaded it, checked it and replaced itself: the installed copy by its button, the portable one unattended in the tray. The setup program was tried on a fresh folder, over a running copy, with a locked file, after a cut-off change, and removed again. All of it ran in folders and a registry key of its own.
+
 ## Not verified
 
 - A review of the texts by a knowledgeable person.

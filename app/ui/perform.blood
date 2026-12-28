@@ -65,6 +65,7 @@ pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Stora
     if a.clock(now, zone, azkar.host.Desktop.presence()) && a.pending.len() == 0 {
         try { a.adopt(azkar.store.Storage.load(a.day)?) } catch { azkar.store.Failed { .. } => { a.save_failed = true } }
     }
+    if !(a.job is .None) { a.got = azkar.host.Net.state() }
     perform(mut a, dirs)
     watch_news(mut a, dirs)
 }
