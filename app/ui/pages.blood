@@ -632,13 +632,14 @@ fn tasbih(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let after: bool = step < azkar.app.AFTER_PRAYER.len()
     let target: i64 = if after { azkar.app.AFTER_PRAYER[step].1 } else { p.target }
     let round: i64 = if after { a.step_done } else if p.target > 0 { p.today % p.target } else { p.today }
-    let full: bool = !after && p.target > 0 && p.today > 0 && round == 0
+    // A zikr that came by itself begins at nothing, even when it was completed earlier today.
+    let full: bool = !after && p.target > 0 && p.today > 0 && round == 0 && a.came_from == 0
     let shown_n: i64 = if full { target } else { round }
     v.row("two", ui.Box { gap: 16.0 }) { mut v =>
         v.col("main", ui.Box { gap: 14.0, align: .Center, style: v.style(card(l, 22.0)) }) { mut v =>
             if after { steps(l, mut v, step) }
             naskh(mut v, "t", shown(a, if after { azkar.app.AFTER_PRAYER[step].0.clone() } else { p.text.clone() }), if after && step == 3 { 23.0 } else { 28.0 }, l.ink, .Center)
-            beads(a, l, mut v, shown_n, target, n(shown_n), if target > 0 { "من ${n(target)}" } else { "عداد مفتوح" })
+            beads(a, l, mut v, if after { step + 1 } else { p.id.to_u64() * 8 }, if after { a.step_done } else { p.today }, shown_n, target, n(shown_n), if target > 0 { "من ${n(target)}" } else { "عداد مفتوح" })
             v.row("do", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 button(mut v, l, "u", "تراجع", .Plain, .Unbead)
                 if !after { button(mut v, l, "z", "تصفير", .Quiet, .BeadReset) }
@@ -669,6 +670,7 @@ fn tasbih(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
                         v.on_click(.Do(.Preset(a.presets[i].id)))
                     }
                 }
+                flag(mut v, l, "الانتقال التلقائي", "إلى الذكر التالي عند اكتمال العدد", a.s.chain, .Chain)
                 if p.id >= 100 && !after { button(mut v, l, "rm", "حذف الذكر المختار", .Quiet, .PresetRemove(p.id)) }
             }
             week(a, l, mut v)
@@ -695,19 +697,25 @@ fn steps(l: Look, mut v: ui.View<Ev>, step: u64) {
     }
 }
 
-/// The beads themselves, filling from the top as one counts; the whole ring is the button.
-fn beads(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, done: i64, target: i64, big: str, small: str) {
+/// The string of beads. Each count draws one bead past the opening at the top, from the right to the left where
+/// the counted ones gather; the gold bead marks where the string begins. The whole ring is the button.
+/// `who` tells one zikr from another, `all` never goes back from one round to the next.
+fn beads(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, who: u64, all: i64, done: i64, target: i64, big: str, small: str) {
     let size: f32 = 268.0
-    v.stack("beads", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
-        // A bead for each count of a short round; for a long one each stands for several.
+    v.stack("beads$who", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
         let many: i64 = if target > 0 && target < 34 { target } else { 33 }
-        let filled: f32 = if target < 1 { (done % 33).to_f32() } else { done.to_f32() * many.to_f32() / target.to_f32() }
-        let p: f32 = v.spring("p", filled, motion.SNAP)
+        // A long count goes round the string several times.
+        let lap: i64 = if done == 0 { 0 } else { (done - 1) % many + 1 }
+        let run: f32 = v.spring("run", all.to_f32(), motion.REFLOW) - (all - lap).to_f32()
+        let p: f32 = if run < 0.0 { 0.0 } else if run > many.to_f32() { many.to_f32() } else { run }
         let kick: f32 = a.pulse.to_f32() - v.spring("kick", a.pulse.to_f32(), motion.POP)
         let k: f32 = if kick > 1.0 { 1.0 } else if kick < 0.0 { 0.0 } else { kick }
         let whole: bool = target > 0 && done >= target
+        let long: bool = target > 33
+        let share: f32 = v.spring("share", if long { done.to_f32() / target.to_f32() } else { 0.0 }, motion.REFLOW)
         let on: ui.Color = if whole { l.gold } else { l.green }
         let off: ui.Color = l.line
+        let head: ui.Color = l.gold
         let cord: ui.Color = ui.Color.with_alpha(l.soft, 0.45)
         let tint: ui.Color = l.tint
         v.canvas("c", ui.Size { w: size, h: size }) { mut c, _t =>
@@ -715,13 +723,19 @@ fn beads(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, done: i64, target: i64, 
             let r: f32 = m - 15.0
             c.arc(pt(m, m), r, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.6, ink: cord })
             disc(mut c, m, m, (r - 24.0) * (1.0 - 0.05 * k), tint)
-            for i in 0..many.to_u64() {
-                // From the top, running anticlockwise as Arabic reads.
-                let t: f32 = 6.2832 * (i.to_f32() + 0.5) / many.to_f32()
-                let part: f32 = p - i.to_f32()
-                let lit: f32 = if part > 1.0 { 1.0 } else if part < 0.0 { 0.0 } else { part }
-                let newest: bool = part > 0.0 && part <= 1.01
-                disc(mut c, m - r * std.f32.sin(t), m - r * std.f32.cos(t), 8.4 + (if newest { 2.4 * k } else { 0.0 }), ui.Color.mix_srgb(off, on, lit))
+            // How much of a long count is done.
+            if long { ring(mut c, m, m, r - 18.0, 3.0, share, on, off) }
+            let opening: f32 = 2.6
+            let unit: f32 = 6.2832 / (many.to_f32() + 1.0 + opening)
+            for i in 0..many.to_u64() + 1 {
+                // How far past the opening, in beads; `many` stands for the gold bead behind the first.
+                let mark: bool = i == many.to_u64()
+                let x: f32 = if mark { p + 0.5 } else { p - i.to_f32() - 0.5 }
+                let side: f32 = if x > 0.5 { 1.0 } else if x < 0.0 - 0.5 { 0.0 - 1.0 } else { x * 2.0 }
+                let t: f32 = unit * (x + side * opening / 2.0)
+                let part: f32 = x + 0.5
+                let lit: f32 = if whole || part > 1.0 { 1.0 } else if part < 0.0 { 0.0 } else { part }
+                disc(mut c, m - r * std.f32.sin(t), m - r * std.f32.cos(t), if mark { 5.0 } else { 8.4 + (if part > 0.0 && part <= 1.01 { 2.4 * k } else { 0.0 }) }, if mark { head } else { ui.Color.mix_srgb(off, on, lit) })
             }
         }
         v.col("mid", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>

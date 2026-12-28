@@ -84,7 +84,7 @@ SQLite through `bsqlite` for progress, `write_atomic` for settings and the list 
 
 ## Tests
 
-`blood test` runs 66 tests: a model check of the adhan state machine (with planted bugs that it must catch), random days with sleep and clock changes, a simulated 24 hours of the whole app, a day on a failing disk with crashes, every Hijri day from 1882 to 2094, prayer times across the globe, the mushaf (all verses, pages, juz, search, and damaged files), and recitation and updates against a pretended internet.
+`blood test` runs 67 tests: a model check of the adhan state machine (with planted bugs that it must catch), random days with sleep and clock changes, a simulated 24 hours of the whole app, a day on a failing disk with crashes, every Hijri day from 1882 to 2094, prayer times across the globe, the mushaf (all verses, pages, juz, search, and damaged files), and recitation and updates against a pretended internet.
 
 ## Measured (release build)
 

@@ -12,7 +12,7 @@ namespace azkar.app
     CityTime
     AfterAdhan
     Tafsir
-    ReciteVolume, Repeat, AfterSurah, SideList, Wide, Updates
+    ReciteVolume, Repeat, AfterSurah, SideList, Wide, Updates, Chain
 }
 
 @derive(Copy, Eq) pub enum Msg {
@@ -226,6 +226,10 @@ pub struct App {
     bead_days: Vec<(i64, i64)> = []
     /// The preset set to zero last, and what it had.
     zeroed: Zeroed = Zeroed {}
+    /// When the tasbih goes on to the next zikr, 0 when it does not.
+    turn_at: i64 = 0
+    /// The zikr it came from by itself, until the first bead of the new one; 0 otherwise.
+    came_from: i64 = 0
     /// Which phrase of the tasbih after a prayer, and how many of it; `NO_STEP` when it is not being said.
     step_at: u64 = 9
     step_done: i64 = 0
@@ -441,6 +445,17 @@ fn App.count_bead(mut a: App, ix: u64, by: i64) {
     a.write(.Beads { day: a.day, preset: a.presets[ix].id, today: a.presets[ix].today, total: a.presets[ix].total })
 }
 
+/// The user chose where to be: nothing moves on by itself.
+fn App.stay(mut a: App) { a.turn_at = 0; a.came_from = 0 }
+
+/// On to the zikr after the one that is complete, and round to the first.
+fn App.next_zikr(mut a: App) {
+    a.turn_at = 0
+    let .Some(ix) = a.preset_ix() else { return }
+    a.came_from = a.presets[ix].id
+    a.preset = a.presets[(ix + 1) % a.presets.len()].id
+}
+
 /// One more of the tasbih after the prayer; the next phrase comes by itself.
 fn App.after_prayer(mut a: App) {
     a.pulse += 1
@@ -622,6 +637,7 @@ pub fn App.clock(mut a: App, now: i64, zone: i64, presence: azkar.host.Presence)
         a.zeroed = Zeroed {}
         for p in mut a.presets { p.today = 0 }
     }
+    if a.turn_at > 0 && (now >= a.turn_at || a.turn_at > now + 5) { a.next_zikr() }
     let fx: Vec<azkar.engine.Effect> = a.engine.tick(now, a.agenda, a.quiet())
     a.run(fx)
     if !(a.toast is .None) {
@@ -650,6 +666,7 @@ priv fn App.set(mut a: App, knob: Knob, to: i64) {
         .Repeat => { a.s.repeat = u },
         .AfterSurah => { a.s.after_surah = u },
         .SideList => { a.s.side_list = b(to) },
+        .Chain => { a.s.chain = b(to); a.turn_at = 0 },
         .Wide => { a.s.wide = b(to) },
         .Updates => { a.s.updates = b(to) },
         .CityTime => { a.s.city_time = b(to) },
@@ -837,15 +854,21 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.changed()
             a.say("تم حفظ الموقع")
         },
-        .Preset(id) => { a.preset = id; a.step_at = NO_STEP },
+        .Preset(id) => { a.preset = id; a.step_at = NO_STEP; a.stay() },
         .Bead => {
             if a.step_at < AFTER_PRAYER.len() { a.after_prayer(); return }
+            if a.turn_at > 0 { a.next_zikr() }
             let .Some(ix) = a.preset_ix() else { return }
+            a.stay()
             a.presets[ix].today += 1
             a.presets[ix].total += 1
             a.pulse += 1
             let p: view azkar.store.Preset = a.presets[ix]
-            if p.target > 0 && p.today % p.target == 0 { a.celebrate += 1 }
+            if p.target > 0 && p.today % p.target == 0 {
+                a.celebrate += 1
+                // Only where the words are seen: the floating bar shows no more than a number.
+                if a.s.chain && a.page is .Tasbih && a.main_open && a.presets.len() > 1 { a.turn_at = a.now + 2 }
+            }
             a.write(.Beads { day: a.day, preset: p.id, today: p.today, total: p.total })
         },
         .Unbead => {
@@ -855,6 +878,8 @@ pub fn App.update(mut a: App, msg: Msg) {
                 if a.phrase_ix() is .Some(ix) { a.count_bead(ix, -1) }
                 return
             }
+            if a.came_from > 0 { a.preset = a.came_from }
+            a.stay()
             let .Some(ix) = a.preset_ix() else { return }
             if a.presets[ix].today > 0 { a.count_bead(ix, -1) } else if a.zeroed.preset == a.presets[ix].id {
                 a.presets[ix].today = a.zeroed.had
@@ -863,6 +888,7 @@ pub fn App.update(mut a: App, msg: Msg) {
             }
         },
         .AfterPrayer => {
+            a.stay()
             a.step_at = if a.step_at < AFTER_PRAYER.len() { NO_STEP } else { 0 }
             a.step_done = 0
             a.page = .Tasbih
@@ -870,12 +896,14 @@ pub fn App.update(mut a: App, msg: Msg) {
         },
         .BeadReset => {
             let .Some(ix) = a.preset_ix() else { return }
+            a.stay()
             if a.presets[ix].today > 0 { a.zeroed = Zeroed { preset: a.presets[ix].id, had: a.presets[ix].today } }
             a.presets[ix].today = 0
             a.write(.Beads { day: a.day, preset: a.presets[ix].id, today: 0, total: a.presets[ix].total })
         },
         .Target(n) => {
             let .Some(ix) = a.preset_ix() else { return }
+            a.stay()
             a.presets[ix].target = n
             a.write(.PresetSet(a.presets[ix].clone()))
         },
@@ -889,6 +917,7 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.write(.PresetSet(p.clone()))
             a.presets.push(move p)
             a.preset = id
+            a.stay()
             a.fields[F_PRESET] = ""
             a.fields[F_TARGET] = ""
         },
@@ -897,6 +926,7 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.presets.retain { p => p.id != id }
             a.write(.PresetRemove(id))
             a.preset = a.presets[0].id
+            a.stay()
         },
         .Pages(by) => {
             let had: i64 = a.pages_today()

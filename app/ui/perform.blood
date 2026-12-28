@@ -10,7 +10,7 @@ pub const TITLE: str = "أذكاريا"
 /// Title of the reminder card's window.
 pub const CARD: str = "تذكير"
 
-pub const VERSION: str = "2.0.0"
+pub const VERSION: str = "2.0.1"
 
 /// A bundled adhan: the start of its files' names, who calls it, and where it is from.
 pub struct Voice { file: str, name: str, about: str }

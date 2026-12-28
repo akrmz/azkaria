@@ -138,6 +138,42 @@ test "the tasbih after a prayer goes through its hundred, counts for each phrase
     assert a.presets[0].today == 32
 }
 
+test "a completed zikr gives way to the next, at the next bead or by itself, and undo goes back" {
+    let a: App = App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), NOON, 10800)
+    a.update(.Go(.Tasbih))
+    let first: i64 = a.presets[0].id
+    a.update(.Preset(first))
+    for _ in 0..33 { a.update(.Bead) }
+    assert a.preset == first && a.presets[0].today == 33
+    let _ = a.clock(NOON + 1, 10800, .Here)
+    assert a.preset == first
+    let _ = a.clock(NOON + 2, 10800, .Here)
+    assert a.preset == a.presets[1].id && a.presets[1].today == 0
+    // One too many: back to the one before.
+    a.update(.Unbead)
+    assert a.preset == first && a.presets[0].today == 32
+    a.update(.Bead)
+    // Without waiting, the next bead is already of the next zikr.
+    a.update(.Bead)
+    assert a.preset == a.presets[1].id && a.presets[0].today == 33 && a.presets[1].today == 1 && a.came_from == 0
+    // From the last one round to the first, which was completed before and begins anew.
+    let last: u64 = a.presets.len() - 1
+    a.update(.Preset(a.presets[last].id))
+    for _ in 0..a.presets[last].target.to_u64() { a.update(.Bead) }
+    let _ = a.clock(NOON + 9, 10800, .Here)
+    assert a.preset == first && a.came_from == a.presets[last].id
+    // Switched off, or counting on the floating bar: it stays.
+    a.update(.Set { knob: .Chain, to: 0 })
+    for _ in 0..66 { a.update(.Bead) }
+    let _ = a.clock(NOON + 20, 10800, .Here)
+    assert a.preset == first && a.presets[0].today == 99
+    a.update(.Set { knob: .Chain, to: 1 })
+    a.update(.Go(.Home))
+    for _ in 0..33 { a.update(.Bead) }
+    let _ = a.clock(NOON + 30, 10800, .Here)
+    assert a.preset == first && a.presets[0].today == 132
+}
+
 test "a new version is found, checked, and put in place only when nobody is disturbed, and once" {
     provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
         let a: App = load(at(), NOON, 10800)

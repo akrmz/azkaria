@@ -67,6 +67,8 @@ namespace azkar.core
     /// The mushaf shows the list of surahs beside the page, or nothing but the page.
     side_list: bool = true
     wide: bool = false
+    /// The tasbih goes on to the next zikr when one has reached its count.
+    chain: bool = true
     /// Looks for a newer version by itself, once a day.
     updates: bool = true
 }
