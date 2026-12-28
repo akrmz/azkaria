@@ -1,0 +1,16 @@
+# What the MIT licence does not cover
+
+The [LICENSE](LICENSE) covers the program's own code. These keep their own terms:
+
+| What | Where | Terms |
+|---|---|---|
+| Quran text, Tanzil Project | `assets/quran`, `app/content` | CC BY 3.0, unchanged: [docs/Tanzil-notice.txt](docs/Tanzil-notice.txt) |
+| Tafsir al-Muyassar, King Fahd Complex, from QuranEnc.com | `assets/quran` | Unchanged, with source and version: [docs/Tafsir-notice.txt](docs/Tafsir-notice.txt) |
+| Adhkar from Hisn al-Muslim | `app/content` | Source named under each |
+| Adhan recordings | `assets/sounds` | CC0 or public domain: [assets/sounds/CREDITS.txt](assets/sounds/CREDITS.txt) |
+| Amiri, IBM Plex Sans Arabic | `assets/fonts` | SIL OFL 1.1, beside the fonts |
+| Blood UI library, with changes marked `AZKAR PATCH` | `pkg/ui` | MIT: [pkg/ui/LICENSE](pkg/ui/LICENSE) |
+| DirectX headers | `pkg/ui/win` | MIT: `pkg/ui/win/DirectX-Headers.LICENSE` |
+| Unicode data | `app/content` | [docs/Unicode-license.txt](docs/Unicode-license.txt) |
+
+Recitations are not part of this repository or its releases. The app downloads them from EveryAyah.com when the user asks; the rights stay with their owners.

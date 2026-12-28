@@ -89,7 +89,7 @@
 
 [Download](https://github.com/akrmz/azkaria/releases/latest) the setup program (for your account only, no administrator rights) or the portable zip. Both keep themselves up to date. The program is not code-signed, so SmartScreen may warn the first time.
 
-By Akram. The code is under the [MIT licence](LICENSE); texts, sounds and fonts keep their own.
+By Akram. The code is under the [MIT licence](LICENSE); texts, sounds and fonts [keep their own](THIRD-PARTY.md).
 
 ### Building it
 
