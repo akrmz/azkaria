@@ -10,7 +10,7 @@ pub const TITLE: str = "أذكاريا"
 /// Title of the reminder card's window.
 pub const CARD: str = "تذكير"
 
-pub const VERSION: str = "2.0.6"
+pub const VERSION: str = "2.0.7"
 
 /// A bundled adhan: the start of its files' names, who calls it, and where it is from.
 pub struct Voice { file: str, name: str, about: str }
@@ -34,6 +34,8 @@ pub const OWN_SALAWAT: u64 = 24
 pub const SAID: u64 = 25
 /// A list of azkar that is read aloud.
 pub const LISTED: u64 = 26
+/// The Names of Allah, one or all of them.
+pub const NAMED: u64 = 27
 pub const NO_SOUND: u64 = 99
 
 priv fn voice_path(dirs: Dirs, file: str, short: bool) -> str { std.path.join(dirs.assets, "sounds/${file}_${if short { "short" } else { "full" }}.mp3") }
@@ -110,7 +112,7 @@ pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.A
                 if !azkar.host.AudioPlayer.play(path, a.s.volume * 10, 0) { a.hearing = NO_SOUND; a.say("تعذر تشغيل هذا الملف") }
             },
             .Stop => azkar.host.AudioPlayer.stop(),
-            .Volume => azkar.host.AudioPlayer.set_volume((if a.player.sounding { a.s.recite_volume } else if a.hearing == SAID || a.hearing == LISTED { a.s.zikr_volume } else { a.s.volume }) * 10),
+            .Volume => azkar.host.AudioPlayer.set_volume((if a.player.sounding { a.s.recite_volume } else if a.hearing == SAID || a.hearing == NAMED || a.hearing == LISTED { a.s.zikr_volume } else { a.s.volume }) * 10),
             .Notify { title, body } => { if a.presence is .Here { azkar.host.Notifier.notify(title, body) } },
             .Autostart(on) => { if !azkar.host.Desktop.set_autostart(on) { a.autostart = !on; a.say("تعذر تغيير التشغيل مع ويندوز") } },
             .Front => azkar.host.Desktop.front(TITLE),

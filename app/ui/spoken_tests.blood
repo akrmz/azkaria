@@ -111,10 +111,70 @@ test "every bundled recording belongs to a zikr, once, and its file is there" {
             if here { assert std.sys.Fs.exists("assets/zikr/${x.1}.mp3") ?? false }
         }
     }
-    // The whole morning has a voice, and all but five of the evening.
-    let left: Vec<i64> = []
-    for z in a.items { if z.cat < 2 && !a.has_voice(z.id) { left.push(z.id) } }
-    assert left == [10, 16, 18, 34, 36]
+    // Only verses of the Quran are left without a voice: no generated one reads them.
+    for z in a.items { if !a.has_voice(z.id) { assert z.text.contains("﴿") } }
+    for z in a.items { if z.cat < 2 { assert a.has_voice(z.id) } }
+    for x in SPOKEN {
+        if x.1.starts_with("dhikr-") && a.item_ix(x.0) is .Some(ix) { assert !a.items[ix].text.contains("﴿") }
+    }
+}
+
+test "every reminder and every Name has its bundled phrase" {
+    let a: App = fresh()
+    provide { std.sys.Host } {
+        let here: bool = std.sys.Fs.exists("assets/zikr") ?? false
+        for kind: u8 in 0u8..60u8 {
+            let file: str = a.phrase(kind)
+            if here && file.len() > 0 { assert std.sys.Fs.exists("assets/zikr/say/$file.mp3") ?? false }
+        }
+        for i in 1..100 { if here { assert std.sys.Fs.exists("assets/zikr/names/$i.mp3") ?? false } }
+    }
+    assert a.phrase(0) == "" && a.phrase(5) == "near0" && a.phrase(14) == "iqama4" && a.phrase(azkar.engine.MORNING) == "morning"
+}
+
+test "reminders are spoken only when asked for, and not from behind another card" {
+    let a: App = fresh()
+    let _ = a.clock(NOON, 10800, .Here)
+    a.toast = .None
+    let _ = said(mut a)
+    a.announce(6, NOON, false)
+    assert a.toast is .Note { .. } && said(mut a) == []
+    a.update(.Set { knob: .RemindVoice, to: 1 })
+    a.toast = .None
+    a.announce(6, NOON, false)
+    assert said(mut a) == ["say/near1"] && a.hearing == SAID
+    a.update(.ToastClose)
+    assert said(mut a) == ["stop"]
+    a.toast = .Note { title: "x", body: "y", go: .Tick }
+    a.announce(11, NOON, false)
+    assert said(mut a) == []
+    a.toast = .None
+    a.waiting = []
+    a.bundled = false
+    a.announce(11, NOON, false)
+    assert said(mut a) == []
+}
+
+test "a Name is said when pressed, all of them follow each other, and leaving the page ends it" {
+    let a: App = fresh()
+    a.update(.Go(.Names))
+    let _ = said(mut a)
+    a.update(.Name(4))
+    assert said(mut a) == ["names/5"] && a.naming(4)
+    a.update(.Host(azkar.host.SOUND_ENDED))
+    assert said(mut a) == [] && a.hearing == NO_SOUND
+    a.update(.Name(4))
+    a.update(.Name(4))
+    assert said(mut a) == ["names/5", "stop"] && a.hearing == NO_SOUND
+    a.update(.NamesAll)
+    for _ in 0..98 { a.update(.Host(azkar.host.SOUND_ENDED)) }
+    let all: Vec<str> = said(mut a)
+    assert all.len() == 99 && all[0] == "names/1" && all[98] == "names/99"
+    a.update(.Host(azkar.host.SOUND_ENDED))
+    assert a.hearing == NO_SOUND && said(mut a) == []
+    a.update(.NamesAll)
+    a.update(.Go(.Home))
+    assert a.hearing == NO_SOUND && said(mut a) == ["names/1", "stop"]
 }
 
 test "a card never has the words of the morning in the evening" {

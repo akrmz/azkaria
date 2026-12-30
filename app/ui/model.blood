@@ -7,7 +7,7 @@ namespace azkar.app
 /// Which number in the settings a control changes.
 @derive(Copy, Eq) pub enum Knob {
     Method, Hanafi, Offset(u64), HijriAdjust, Iqamah(u64), AdhanMode(u64), Muezzin, FajrSame, Volume, Fade, PreMinutes, PopupMinutes, PopupCorner, PopupSeconds
-    PopupVoice, SalawatMinutes, SalawatOurs, ZikrVolume, ListRepeat
+    PopupVoice, RemindVoice, SalawatMinutes, SalawatOurs, ZikrVolume, ListRepeat
     RemindQiyam, RemindDuha, RemindBless, RemindHour, ImsakMinutes
     Theme, Companion, FontStep, Marks, Hours24, Motion, QuietFullscreen, RemindAzkar, RemindIqamah, RemindKahf, RemindFast, RemindWird, RemindSleep
     Pill, StartHidden, Muted
@@ -53,6 +53,10 @@ namespace azkar.app
     PickSound
     PickZikr(i64)
     PlayZikr(i64)
+    /// Says one of the Names of Allah, or stops it.
+    Name(u64)
+    /// Says them all from the first, or stops.
+    NamesAll
     /// Opens a list and reads it aloud from where the user stopped; or goes on and pauses.
     ReadList(u8)
     ReadToggle
@@ -331,6 +335,9 @@ pub struct App {
     ear: Ear = Ear {}
     /// The sound being tried in the settings, or `NO_SOUND`.
     hearing: u64 = 99
+    /// Which Name is being said while `hearing` is `NAMED`, and whether the next one follows it.
+    name_at: u64 = 0
+    name_all: bool = false
     /// When something was last read aloud unasked.
     said_at: i64 = 0
     /// The bundled recordings of azkar came with this copy.
@@ -609,16 +616,30 @@ priv fn App.offer(mut a: App, move t: Toast) {
     if a.waiting.len() < 6 { a.waiting.push(move t) }
 }
 
-/// The bundled recordings, by the azkar they read. Of the evening five are missing: the reciter read them for the morning only.
-pub const SPOKEN: [(i64, str); 48] = [
+/// The bundled recordings, by the azkar they read. The files named `dhikr-` are a generated voice, the
+/// others a reciter. What is only verses of the Quran and has no recording here is left without one:
+/// no generated voice reads the Quran.
+pub const SPOKEN: [(i64, str); 115] = [
     (1, "kursi"), (2, "kursi"), (3, "ikhlas"), (4, "ikhlas"), (5, "falaq"), (6, "falaq"),
-    (7, "nas"), (8, "nas"), (9, "asbahna_mulk"), (11, "bika_asbahna"), (12, "bika_amsayna"), (13, "sayyid"),
-    (14, "sayyid"), (15, "ushhiduk"), (17, "nima"), (19, "afini"), (20, "afini"), (21, "hasbi"),
-    (22, "hasbi"), (23, "afw"), (24, "afw"), (25, "ghayb"), (26, "ghayb"), (27, "yadurr"),
-    (28, "yadurr"), (29, "raditu"), (30, "raditu"), (31, "ya_hayy"), (32, "ya_hayy"), (33, "asbahna_rabb"),
-    (35, "fitrah"), (37, "subhan_bihamdih"), (38, "subhan_bihamdih"), (39, "tahlil"), (40, "tahlil"), (41, "adad"),
-    (42, "ilm"), (43, "istighfar"), (44, "istighfar"), (45, "kalimat"), (46, "salawat"), (47, "salawat"),
-    (76, "ainni"), (94, "dhunnun"), (95, "rabbi"), (107, "hasbuna"), (129, "jannah"), (133, "tawwabin"),
+    (7, "nas"), (8, "nas"), (9, "asbahna_mulk"), (10, "dhikr-10"), (11, "bika_asbahna"), (12, "bika_amsayna"),
+    (13, "sayyid"), (14, "sayyid"), (15, "ushhiduk"), (16, "dhikr-16"), (17, "nima"), (18, "dhikr-18"),
+    (19, "afini"), (20, "afini"), (21, "hasbi"), (22, "hasbi"), (23, "afw"), (24, "afw"),
+    (25, "ghayb"), (26, "ghayb"), (27, "yadurr"), (28, "yadurr"), (29, "raditu"), (30, "raditu"),
+    (31, "ya_hayy"), (32, "ya_hayy"), (33, "asbahna_rabb"), (34, "dhikr-34"), (35, "fitrah"), (36, "dhikr-36"),
+    (37, "subhan_bihamdih"), (38, "subhan_bihamdih"), (39, "tahlil"), (40, "tahlil"), (41, "adad"), (42, "ilm"),
+    (43, "istighfar"), (44, "istighfar"), (45, "kalimat"), (46, "salawat"), (47, "salawat"), (48, "kursi"),
+    (50, "three"), (51, "dhikr-51"), (52, "dhikr-52"), (53, "dhikr-53"), (54, "dhikr-54"), (55, "dhikr-55"),
+    (56, "dhikr-56"), (57, "dhikr-57"), (58, "dhikr-58"), (59, "dhikr-59"), (60, "dhikr-60"), (61, "dhikr-61"),
+    (62, "dhikr-62"), (63, "dhikr-63"), (65, "dhikr-65"), (66, "dhikr-66"), (67, "dhikr-67"), (68, "dhikr-68"),
+    (69, "dhikr-55"), (70, "dhikr-56"), (71, "dhikr-57"), (72, "tahlil"), (73, "kursi"), (74, "three"),
+    (75, "dhikr-75"), (76, "ainni"), (77, "dhikr-77"), (78, "dhikr-78"), (79, "dhikr-79"), (80, "dhikr-80"),
+    (81, "dhikr-81"), (84, "dhikr-84"), (85, "kalimat"), (86, "dhikr-86"), (87, "dhikr-87"), (88, "dhikr-88"),
+    (89, "dhikr-89"), (90, "dhikr-90"), (91, "dhikr-91"), (92, "dhikr-92"), (93, "dhikr-93"), (94, "dhunnun"),
+    (95, "rabbi"), (96, "dhikr-96"), (97, "dhikr-97"), (98, "dhikr-98"), (99, "dhikr-99"), (107, "hasbuna"),
+    (115, "dhunnun"), (125, "dhikr-125"), (126, "dhikr-126"), (127, "dhikr-127"), (128, "dhikr-128"), (129, "jannah"),
+    (130, "dhikr-130"), (131, "dhikr-131"), (132, "dhikr-132"), (133, "tawwabin"), (134, "dhikr-134"), (135, "dhikr-135"),
+    (136, "dhikr-136"), (137, "dhikr-137"), (138, "dhikr-138"), (139, "dhikr-139"), (140, "dhikr-140"), (141, "dhikr-141"),
+    (142, "dhikr-142"),
 ]
 
 /// What reads this zikr aloud: the user's own recording of it, or a bundled one.
@@ -679,7 +700,31 @@ pub const PRAYER_NAMES: [str; 5] = ["الفجر", "الظهر", "العصر", "�
 
 priv fn note(title: str, body: str, go: Msg) -> Toast { .Note { title: title.clone(), body: body.clone(), go } }
 
-priv fn App.announce(mut a: App, kind: u8, at: i64, late: bool) {
+/// Which bundled phrase goes with a reminder; empty for the adhan, which is its own sound.
+fn App.phrase(a: App, kind: u8) -> str {
+    if kind < 5 { return "" }
+    if kind < 10 { return "near${kind - 5}" }
+    if kind < 15 { return "iqama${kind - 10}" }
+    let name: str = match kind {
+        azkar.engine.MORNING => "morning", azkar.engine.EVENING => "evening", azkar.engine.SLEEP => "sleep", azkar.engine.QIYAM => "qiyam",
+        azkar.engine.DUHA => "duha", azkar.engine.IMSAK => "imsak", azkar.engine.BLESS => "bless", azkar.engine.HOUR => "hour",
+        azkar.engine.KAHF => "kahf", azkar.engine.WIRD => "wird", azkar.engine.SUHOOR => "suhoor", azkar.engine.FAST => "fast",
+        azkar.engine.OCCASION => if a.occasion(a.day) is .EidFitr | .EidAdha { "eid" } else { "day" },
+        _ => "",
+    }
+    name.clone()
+}
+
+fn App.announce(mut a: App, kind: u8, at: i64, late: bool) {
+    let before = a.toast_seq
+    a.announce_card(kind, at, late)
+    // A card that waits behind another is not spoken over it.
+    if !a.s.remind_voice || !a.bundled || a.toast_seq == before || !(a.toast is .Note { .. }) { return }
+    let file: str = a.phrase(kind)
+    if file.len() > 0 { a.speak(.Say { file: "say/$file", own: false }) }
+}
+
+priv fn App.announce_card(mut a: App, kind: u8, at: i64, late: bool) {
     if kind < 5 {
         let name: str = PRAYER_NAMES[kind.to_u64()].clone()
         a.offer(.Adhan { prayer: kind, at, late })
@@ -827,9 +872,10 @@ priv fn App.set(mut a: App, knob: Knob, to: i64) {
         .PopupCorner => { a.s.popup_corner = u },
         .PopupSeconds => { a.s.popup_seconds = to },
         .PopupVoice => { a.s.popup_voice = b(to) },
+        .RemindVoice => { a.s.remind_voice = b(to) },
         .SalawatMinutes => { a.s.salawat_minutes = to },
         .SalawatOurs => { a.s.salawat_own = "" },
-        .ZikrVolume => { a.s.zikr_volume = u; if a.hearing == SAID || a.hearing == LISTED { a.out.push(.Volume) } },
+        .ZikrVolume => { a.s.zikr_volume = u; if a.hearing == SAID || a.hearing == LISTED || a.hearing == NAMED { a.out.push(.Volume) } },
         .Theme => { a.s.theme = u },
         .Companion => { a.s.companion = u },
         .FontStep => { a.s.font_step = u },
@@ -1219,6 +1265,8 @@ priv fn App.act(mut a: App, msg: Msg) {
             a.read_off()
             if a.spoken(id) is .Some(o) { a.hearing = SAID; a.said_at = a.now; a.out.push(move o) }
         },
+        .Name(i) => { if a.naming(i) { a.names_off() } else { a.name_all = false; a.say_name(i) } },
+        .NamesAll => { if a.hearing == NAMED { a.names_off() } else { a.name_all = true; a.say_name(0) } },
         .ReadList(cat) => {
             a.open_list(cat)
             a.main_open = true
@@ -1255,7 +1303,7 @@ priv fn App.act(mut a: App, msg: Msg) {
         },
         .ToastClose => {
             if a.toast is .Adhan { .. } { a.run(a.engine.mute()) }
-            if a.toast is .Zikr { .. } { a.hush() }
+            if a.toast is .Zikr { .. } | .Note { .. } { a.hush() }
             a.close_toast()
         },
         .Dnd(minutes) => {
@@ -1320,6 +1368,7 @@ priv fn App.host(mut a: App, cmd: u32) {
     if cmd == azkar.host.FETCHED { a.out.push(.Fetched); return }
     if cmd == azkar.host.HEARD { a.out.push(.EarHeard); return }
     if cmd == azkar.host.SOUND_ENDED && a.player.sounding && !(a.engine.audio is .Playing(_)) { a.recited(); return }
+    if cmd == azkar.host.SOUND_ENDED && a.hearing == NAMED && !(a.engine.audio is .Playing(_)) { a.name_heard(); return }
     if cmd == azkar.host.SOUND_ENDED && a.hearing == LISTED && !(a.engine.audio is .Playing(_)) { a.read_heard(); return }
     if cmd == azkar.host.SOUND_ENDED {
         let was: azkar.engine.Audio = a.engine.audio

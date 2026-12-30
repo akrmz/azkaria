@@ -45,6 +45,8 @@ test "once each, up to ten, or the whole count" {
 test "what has no recording waits for the user, and the voice goes on after it" {
     let a: App = fresh()
     a.items.retain { z => z.id == 15 || z.id == 16 || z.id == 20 || z.id == 34 }
+    a.bundled = false
+    a.clips = ["20.mp3"]
     a.update(.ReadList(1))
     // The first has none: nothing is heard until it was said four times.
     assert a.train is .Yours && said(mut a) == []
@@ -52,10 +54,10 @@ test "what has no recording waits for the user, and the voice goes on after it" 
     assert a.train is .Yours
     a.update(.Advance(a.turn))
     assert a.train is .Read && a.at == 1
-    assert hear_out(mut a, 9) == ["afini", "afini", "afini"]
+    assert hear_out(mut a, 9) == ["own zikr/20.mp3", "own zikr/20.mp3", "own zikr/20.mp3"]
     assert a.train is .Yours && a.count_of(20) == 3
     // The user's own recording is enough to go on.
-    a.clips = ["34.mp3"]
+    a.clips = ["20.mp3", "34.mp3"]
     a.update(.ReadToggle)
     a.update(.ReadToggle)
     assert said(mut a) == ["own zikr/34.mp3"]

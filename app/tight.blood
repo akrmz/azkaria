@@ -101,7 +101,7 @@ priv fn check_fit(part: u64, parts: u64) -> u64 needs { ui.WindowHost, std.sys.F
 /// Sets up scene `i` and answers its name; empty when there are no more.
 priv fn stage(i: u64, book: azkar.quran.Book, mut t: azkar.view.Top) -> str {
     let pages: [(str, azkar.app.Page); 9] = [("home", .Home), ("azkar", .Azkar), ("prayer", .Prayer), ("calendar", .Calendar), ("tasbih", .Tasbih), ("quran", .Quran), ("zakat", .Zakat), ("qadaa", .Qadaa), ("names", .Names)]
-    if i < 9 { t.a.update(.Go(pages[i].1)); return pages[i].0.clone() }
+    if i < 9 { t.a.update(.Go(pages[i].1)); t.a.bundled = true; if i == 8 { t.a.update(.Name(4)) }; return pages[i].0.clone() }
     let k: u64 = i - 9
     if k < 5 { t.a.voices = ["الشيخ محمد رفعت أذان المغرب من الإذاعة المصرية تسجيل نادر.mp3"]; t.a.s.voice = t.a.voices[0].clone(); t.a.s.fajr = "Makkah fajr.mp3"; t.a.s.salawat_own = t.a.voices[0].clone(); t.a.s.muted = true; t.a.bundled = true; t.a.update(.Go(.Settings)); t.a.update(.SettingsTab(k)); return "settings$k" }
     k -= 5

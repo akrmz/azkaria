@@ -140,7 +140,9 @@ Off until the user asks for it. `Engine` says when (`Zikr`, `Salawat`), `App.may
 
 Cards read aloud are only those with a recording: the user's own of that zikr, or one in `SPOKEN`. The bundled files are in `assets/zikr`, from an archive.org collection its uploader marked Public Domain. The reading is also published by IslamHouse.com, which states no terms for passing it on, so the credits say that the recordings belong to their owners and are not under the MIT licence. They were left out of 2.0.5 and are in the releases since 2.0.6. To take them out, delete the folder and its two lines in `tools/release.ps1`: without it `App.bundled` is false, only the user's own recordings are heard, and the reminders are silent cards. Each file was heard back by the speech model and compared with its text.
 
-A list is read by `readout.blood`: each zikr as often as it is said (or once, or up to ten times), counted as it is heard. One without a recording waits until the user has said it. The adhan, mute and leaving the list stop it. Five of the evening have no recording, because the reciter read «أصبحنا» only; his words are not cut and joined to make «أمسينا».
+A list is read by `readout.blood`: each zikr as often as it is said (or once, or up to ten times), counted as it is heard. One without a recording waits until the user has said it. The adhan, mute and leaving the list stop it. The reciter read «أصبحنا» only; his words are not cut and joined to make «أمسينا».
+
+Since 2.0.7 what he did not read has a generated voice, and so do the Names and the reminders: `dhikr-*.mp3`, `names` and `say` in `assets/zikr`. The settings and the credits say so, and that the written text is the reference. It reads no verse of the Quran: a zikr that holds one and has no reciter's recording stays silent, and a test keeps it so. Each file was compared with its text by the speech model; no person has checked them all by ear. Spoken reminders are off until the user turns them on (`remind_voice`), and one that waits behind another card is not spoken.
 
 ## Night, forenoon, Friday, Ramadan
 

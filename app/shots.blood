@@ -171,10 +171,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
             return 0
         }
         let pages: [(str, azkar.app.Page); 9] = [("home", .Home), ("azkar", .Azkar), ("prayer", .Prayer), ("calendar", .Calendar), ("tasbih", .Tasbih), ("quran", .Quran), ("zakat", .Zakat), ("qadaa", .Qadaa), ("names", .Names)]
-        for p in pages { if wanted(want, p.0) { let t = top(DAY_NOON); t.a.update(.Go(p.1)); if p.1 is .Home { t.a.update(.Companion) }
+        for p in pages { if wanted(want, p.0) { let t = top(DAY_NOON); t.a.bundled = true; t.a.update(.Go(p.1)); if p.1 is .Home { t.a.update(.Companion) }; if p.1 is .Names { t.a.update(.Name(4)) }
             shot(p.0, move t)
         } }
-        for i in 0..5 { if wanted(want, "settings$i") { let t = top(DAY_NOON); t.a.update(.Go(.Settings)); t.a.update(.SettingsTab(i)); shot("settings$i", move t) } }
+        for i in 0..5 { if wanted(want, "settings$i") { let t = top(DAY_NOON); t.a.bundled = true; t.a.update(.Go(.Settings)); t.a.update(.SettingsTab(i)); shot("settings$i", move t) } }
         for i in 0..6 {
             if !wanted(want, "sky$i") { continue }
             let t = top(DAY_NOON)

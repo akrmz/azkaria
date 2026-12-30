@@ -38,6 +38,8 @@ namespace azkar.core
     popup_seconds: i64 = 20
     /// The zikr on a card is read aloud.
     popup_voice: bool = false
+    /// The reminders of prayers, azkar and good days are spoken as well as shown.
+    remind_voice: bool = false
     /// Minutes between spoken reminders to bless the Prophet; 0 for none.
     salawat_minutes: i64 = 0
     /// The user's own recording for it; empty for the bundled one.

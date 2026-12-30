@@ -922,14 +922,20 @@ fn qadaa(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
 }
 
 fn names(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
-    field(mut v, l, a, azkar.app.F_NAMES, "ابحث في الأسماء ومعانيها", .Fill, false)
+    v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        field(mut v, l, a, azkar.app.F_NAMES, "ابحث في الأسماء ومعانيها", .Fill, false)
+        if a.bundled { button(mut v, l, "all", if a.hearing == azkar.app.NAMED { "إيقاف" } else { "استماع إليها كلها" }, if a.hearing == azkar.app.NAMED { .Main } else { .Plain }, .NamesAll, .Fixed(150.0)) }
+    }
+    if a.bundled { txt(mut v, "how", "اضغط على اسم لتسمعه.", 13.0, UI, l.soft) }
     let q: str = a.fields[azkar.app.F_NAMES].trim()
     let found: u64 = 0
     v.grid("g", ui.Box { gap: 12.0 }, [.Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
         for i in 0..azkar.content.NAMES.len() {
             if q.len() > 0 && !azkar.ar.matches(azkar.content.NAMES[i].name, q) && !azkar.ar.matches(azkar.content.NAMES[i].meaning, q) { continue }
             found += 1
-            v.col_ix(i, ui.Box { gap: 2.0, min_h: 98.0, style: v.style(card(l, 14.0)) }) { mut v =>
+            let now: bool = a.naming(i)
+            v.col_ix(i, ui.Box { gap: 2.0, min_h: 98.0, style: v.style(ui.Style { border: .Some(if now { l.green } else { l.line }), hover_bg: if a.bundled { .Some(l.raised) } else { .None }, ..card(l, 14.0) }) }) { mut v =>
+                if a.bundled { v.on_click(.Do(.Name(i))) }
                 naskh(mut v, "n", shown(a, azkar.content.NAMES[i].name), 24.0, l.green, .Right, 1.6)
                 txt(mut v, "m", azkar.content.NAMES[i].meaning, 13.0, UI, l.soft)
             }
