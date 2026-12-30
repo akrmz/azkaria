@@ -111,9 +111,8 @@ test "every bundled recording belongs to a zikr, once, and its file is there" {
             if here { assert std.sys.Fs.exists("assets/zikr/${x.1}.mp3") ?? false }
         }
     }
-    // Only verses of the Quran are left without a voice: no generated one reads them.
-    for z in a.items { if !a.has_voice(z.id) { assert z.text.contains("﴿") } }
-    for z in a.items { if z.cat < 2 { assert a.has_voice(z.id) } }
+    // Every zikr has a voice, and no generated one reads a verse of the Quran.
+    for z in a.items { assert a.has_voice(z.id) }
     for x in SPOKEN {
         if x.1.starts_with("dhikr-") && a.item_ix(x.0) is .Some(ix) { assert !a.items[ix].text.contains("﴿") }
     }

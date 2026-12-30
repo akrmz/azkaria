@@ -8,7 +8,8 @@ The [LICENSE](LICENSE) covers the program's own code. These keep their own terms
 | Tafsir al-Muyassar, King Fahd Complex, from QuranEnc.com | `assets/quran` | Unchanged, with source and version: [docs/Tafsir-notice.txt](docs/Tafsir-notice.txt) |
 | Adhkar from Hisn al-Muslim | `app/content` | Source named under each |
 | Adhan recordings | `assets/sounds` | CC0 or public domain: [assets/sounds/CREDITS.txt](assets/sounds/CREDITS.txt) |
-| Adhkar read aloud by Hamad Al-Duraihim | `assets/zikr`, except `dhikr-*`, `names` and `say` | Belong to their owners; marked Public Domain on archive.org by the uploader: [assets/zikr/CREDITS.txt](assets/zikr/CREDITS.txt) |
+| Adhkar read aloud by Hamad Al-Duraihim | `assets/zikr`, except `ayah-100` to `ayah-124`, `dhikr-*`, `names` and `say` | Belong to their owners; marked Public Domain on archive.org by the uploader: [assets/zikr/CREDITS.txt](assets/zikr/CREDITS.txt) |
+| Supplications from the Quran, recited by Mahmoud Khalil Al-Husary | `assets/zikr/ayah-100` to `ayah-124` | Belong to their owners; from EveryAyah.com, which states no licence: [assets/zikr/CREDITS.txt](assets/zikr/CREDITS.txt) |
 | Other adhkar, the Names and the reminders | `assets/zikr/dhikr-*`, `assets/zikr/names`, `assets/zikr/say` | A generated voice, not a reciter |
 | Amiri, IBM Plex Sans Arabic | `assets/fonts` | SIL OFL 1.1, beside the fonts |
 | Blood UI library, with changes marked `AZKAR PATCH` | `pkg/ui` | MIT: [pkg/ui/LICENSE](pkg/ui/LICENSE) |

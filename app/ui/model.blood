@@ -617,9 +617,8 @@ priv fn App.offer(mut a: App, move t: Toast) {
 }
 
 /// The bundled recordings, by the azkar they read. The files named `dhikr-` are a generated voice, the
-/// others a reciter. What is only verses of the Quran and has no recording here is left without one:
-/// no generated voice reads the Quran.
-pub const SPOKEN: [(i64, str); 115] = [
+/// others a reciter. No generated voice reads a verse of the Quran.
+pub const SPOKEN: [(i64, str); 142] = [
     (1, "kursi"), (2, "kursi"), (3, "ikhlas"), (4, "ikhlas"), (5, "falaq"), (6, "falaq"),
     (7, "nas"), (8, "nas"), (9, "asbahna_mulk"), (10, "dhikr-10"), (11, "bika_asbahna"), (12, "bika_amsayna"),
     (13, "sayyid"), (14, "sayyid"), (15, "ushhiduk"), (16, "dhikr-16"), (17, "nima"), (18, "dhikr-18"),
@@ -628,18 +627,22 @@ pub const SPOKEN: [(i64, str); 115] = [
     (31, "ya_hayy"), (32, "ya_hayy"), (33, "asbahna_rabb"), (34, "dhikr-34"), (35, "fitrah"), (36, "dhikr-36"),
     (37, "subhan_bihamdih"), (38, "subhan_bihamdih"), (39, "tahlil"), (40, "tahlil"), (41, "adad"), (42, "ilm"),
     (43, "istighfar"), (44, "istighfar"), (45, "kalimat"), (46, "salawat"), (47, "salawat"), (48, "kursi"),
-    (50, "three"), (51, "dhikr-51"), (52, "dhikr-52"), (53, "dhikr-53"), (54, "dhikr-54"), (55, "dhikr-55"),
-    (56, "dhikr-56"), (57, "dhikr-57"), (58, "dhikr-58"), (59, "dhikr-59"), (60, "dhikr-60"), (61, "dhikr-61"),
-    (62, "dhikr-62"), (63, "dhikr-63"), (65, "dhikr-65"), (66, "dhikr-66"), (67, "dhikr-67"), (68, "dhikr-68"),
-    (69, "dhikr-55"), (70, "dhikr-56"), (71, "dhikr-57"), (72, "tahlil"), (73, "kursi"), (74, "three"),
-    (75, "dhikr-75"), (76, "ainni"), (77, "dhikr-77"), (78, "dhikr-78"), (79, "dhikr-79"), (80, "dhikr-80"),
-    (81, "dhikr-81"), (84, "dhikr-84"), (85, "kalimat"), (86, "dhikr-86"), (87, "dhikr-87"), (88, "dhikr-88"),
-    (89, "dhikr-89"), (90, "dhikr-90"), (91, "dhikr-91"), (92, "dhikr-92"), (93, "dhikr-93"), (94, "dhunnun"),
-    (95, "rabbi"), (96, "dhikr-96"), (97, "dhikr-97"), (98, "dhikr-98"), (99, "dhikr-99"), (107, "hasbuna"),
-    (115, "dhunnun"), (125, "dhikr-125"), (126, "dhikr-126"), (127, "dhikr-127"), (128, "dhikr-128"), (129, "jannah"),
-    (130, "dhikr-130"), (131, "dhikr-131"), (132, "dhikr-132"), (133, "tawwabin"), (134, "dhikr-134"), (135, "dhikr-135"),
-    (136, "dhikr-136"), (137, "dhikr-137"), (138, "dhikr-138"), (139, "dhikr-139"), (140, "dhikr-140"), (141, "dhikr-141"),
-    (142, "dhikr-142"),
+    (49, "ayah-49"), (50, "three"), (51, "hisn-51"), (52, "hisn-52"), (53, "hisn-53"), (54, "hisn-54"),
+    (55, "hisn-55"), (56, "hisn-56"), (57, "hisn-57"), (58, "hisn-58"), (59, "hisn-59"), (60, "hisn-60"),
+    (61, "hisn-61"), (62, "hisn-62"), (63, "hisn-63"), (64, "ayah-64"), (65, "hisn-65"), (66, "hisn-66"),
+    (67, "hisn-67"), (68, "hisn-68"), (69, "hisn-55"), (70, "hisn-56"), (71, "hisn-57"), (72, "tahlil"),
+    (73, "kursi"), (74, "three"), (75, "hisn-75"), (76, "ainni"), (77, "hisn-77"), (78, "hisn-78"),
+    (79, "hisn-79"), (80, "hisn-80"), (81, "hisn-81"), (82, "hisn-82"), (83, "hisn-83"), (84, "hisn-84"),
+    (85, "kalimat"), (86, "hisn-86"), (87, "hisn-87"), (88, "hisn-88"), (89, "hisn-89"), (90, "hisn-90"),
+    (91, "hisn-91"), (92, "hisn-92"), (93, "hisn-93"), (94, "dhunnun"), (95, "rabbi"), (96, "hisn-96"),
+    (97, "hisn-97"), (98, "hisn-98"), (99, "hisn-99"), (100, "ayah-100"), (101, "ayah-101"), (102, "ayah-102"),
+    (103, "ayah-103"), (104, "ayah-104"), (105, "ayah-105"), (106, "ayah-106"), (107, "hasbuna"), (108, "ayah-108"),
+    (109, "ayah-109"), (110, "ayah-110"), (111, "ayah-111"), (112, "ayah-112"), (113, "ayah-113"), (114, "ayah-114"),
+    (115, "dhunnun"), (116, "ayah-116"), (117, "ayah-117"), (118, "ayah-118"), (119, "ayah-119"), (120, "ayah-120"),
+    (121, "ayah-121"), (122, "ayah-122"), (123, "ayah-123"), (124, "ayah-124"), (125, "hisn-125"), (126, "hisn-126"),
+    (127, "hisn-127"), (128, "hisn-128"), (129, "jannah"), (130, "hisn-130"), (131, "hisn-131"), (132, "hisn-132"),
+    (133, "tawwabin"), (134, "hisn-134"), (135, "hisn-135"), (136, "hisn-136"), (137, "dhikr-137"), (138, "hisn-138"),
+    (139, "hisn-139"), (140, "hisn-140"), (141, "hisn-141"), (142, "hisn-142"),
 ]
 
 /// What reads this zikr aloud: the user's own recording of it, or a bundled one.
