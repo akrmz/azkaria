@@ -184,6 +184,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
             shot("sky$i", move t)
         }
         if wanted(want, "reader") { let t = top(DAY_NOON); t.a.update(.OpenCat(0)); t.a.update(.Step(5)); t.a.update(.Count); shot("reader", move t) }
+        if wanted(want, "aloud") { let t = top(DAY_NOON); t.a.update(.ReadList(0)); shot("aloud", move t) }
+        if wanted(want, "fasting") { let t = top(1803549600); shot("fasting", move t) }
+        if wanted(want, "iftar") { let t = top(1803549600); t = top(t.a.today.at[4] + 700); shot("iftar", move t) }
+        if wanted(want, "friday") { let t = top(1789722000); shot("friday", move t) }
         if wanted(want, "night") { let t = top(DAY_NOON + 36000); t.a.update(.OpenCat(1)); t.a.update(.Count); shot("night", move t) }
         if wanted(want, "khushu") { let t = top(DAY_NOON + 36000); t.a.update(.OpenCat(1)); t.a.update(.Step(4)); t.a.update(.Khushu); shot("khushu", move t) }
         if wanted(want, "toast") {

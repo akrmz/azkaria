@@ -7,6 +7,8 @@ namespace azkar.app
 /// Which number in the settings a control changes.
 @derive(Copy, Eq) pub enum Knob {
     Method, Hanafi, Offset(u64), HijriAdjust, Iqamah(u64), AdhanMode(u64), Muezzin, FajrSame, Volume, Fade, PreMinutes, PopupMinutes, PopupCorner, PopupSeconds
+    PopupVoice, SalawatMinutes, SalawatOurs, ZikrVolume, ListRepeat
+    RemindQiyam, RemindDuha, RemindBless, RemindHour, ImsakMinutes
     Theme, Companion, FontStep, Marks, Hours24, Motion, QuietFullscreen, RemindAzkar, RemindIqamah, RemindKahf, RemindFast, RemindWird, RemindSleep
     Pill, StartHidden, Muted
     CityTime
@@ -51,6 +53,10 @@ namespace azkar.app
     PickSound
     PickZikr(i64)
     PlayZikr(i64)
+    /// Opens a list and reads it aloud from where the user stopped; or goes on and pauses.
+    ReadList(u8)
+    ReadToggle
+    ReadOff
     Voice(u64)
     TestSound(u64)
     Mute
@@ -70,6 +76,8 @@ namespace azkar.app
     Quit
     Host(u32)
     PickFajr
+    /// A recording of the user's own for the reminder to bless the Prophet.
+    PickSalawat
     /// The zikr on screen, to the clipboard.
     CopyItem
     CopyTable
@@ -164,7 +172,9 @@ pub enum Out {
     /// A recording for every prayer, or only for Fajr.
     PickSound { fajr: bool }
     PickZikr(i64)
-    PlayZikr(str)
+    PickSalawat
+    /// Read a zikr aloud by itself: a bundled recording, or a file in the user's own folder.
+    Say { file: str, own: bool }
     Copy { text: str, said: str }
     Backup
     Restore
@@ -321,6 +331,14 @@ pub struct App {
     ear: Ear = Ear {}
     /// The sound being tried in the settings, or `NO_SOUND`.
     hearing: u64 = 99
+    /// When something was last read aloud unasked.
+    said_at: i64 = 0
+    /// The bundled recordings of azkar came with this copy.
+    bundled: bool = false
+    /// The list being read aloud: which zikr, and how many times more.
+    train: Train = .Off
+    train_id: i64 = 0
+    train_left: u32 = 0
     player: azkar.recite.Player = azkar.recite.Player {}
     /// Goes up when the open page should be scrolled to a verse.
     reveal: u64 = 0
@@ -390,6 +408,7 @@ pub fn App.refresh(mut a: App) {
     a.agenda = azkar.engine.agenda(a.s, a.now)
     a.agenda_at = a.now
     a.engine.popup_every = a.s.popup_minutes * 60
+    a.engine.salawat_every = a.s.salawat_minutes * 60
     if a.table_open { a.out.push(.Table) }
 }
 
@@ -540,7 +559,7 @@ priv fn App.open_list(mut a: App, cat: u8) {
 }
 
 /// One more of zikr `id`; true when that completed it.
-priv fn App.count_item(mut a: App, id: i64) -> bool {
+fn App.count_item(mut a: App, id: i64) -> bool {
     let .Some(ix) = a.item_ix(id) else { return false }
     let had: u32 = a.count_of(id)
     let repeat: u32 = a.items[ix].repeat
@@ -590,17 +609,67 @@ priv fn App.offer(mut a: App, move t: Toast) {
     if a.waiting.len() < 6 { a.waiting.push(move t) }
 }
 
-/// The next short zikr for a popup: ones that fit a small card, in turn.
-priv fn App.popup_zikr(mut a: App) {
+/// The bundled recordings, by the azkar they read. Of the evening five are missing: the reciter read them for the morning only.
+pub const SPOKEN: [(i64, str); 48] = [
+    (1, "kursi"), (2, "kursi"), (3, "ikhlas"), (4, "ikhlas"), (5, "falaq"), (6, "falaq"),
+    (7, "nas"), (8, "nas"), (9, "asbahna_mulk"), (11, "bika_asbahna"), (12, "bika_amsayna"), (13, "sayyid"),
+    (14, "sayyid"), (15, "ushhiduk"), (17, "nima"), (19, "afini"), (20, "afini"), (21, "hasbi"),
+    (22, "hasbi"), (23, "afw"), (24, "afw"), (25, "ghayb"), (26, "ghayb"), (27, "yadurr"),
+    (28, "yadurr"), (29, "raditu"), (30, "raditu"), (31, "ya_hayy"), (32, "ya_hayy"), (33, "asbahna_rabb"),
+    (35, "fitrah"), (37, "subhan_bihamdih"), (38, "subhan_bihamdih"), (39, "tahlil"), (40, "tahlil"), (41, "adad"),
+    (42, "ilm"), (43, "istighfar"), (44, "istighfar"), (45, "kalimat"), (46, "salawat"), (47, "salawat"),
+    (76, "ainni"), (94, "dhunnun"), (95, "rabbi"), (107, "hasbuna"), (129, "jannah"), (133, "tawwabin"),
+]
+
+/// What reads this zikr aloud: the user's own recording of it, or a bundled one.
+fn App.spoken(a: App, id: i64) -> Option<Out> {
+    if a.clip(id) is .Some(name) { return .Some(.Say { file: "zikr/$name", own: true }) }
+    if !a.bundled { return .None }
+    for x in SPOKEN { if x.0 == id { return .Some(.Say { file: x.1.clone(), own: false }) } }
+    .None
+}
+
+/// Whether any zikr that fits a card has a recording.
+fn App.any_voice(a: App) -> bool {
+    if a.bundled { return true }
+    for z in a.items { if z.text.len() < 190 && a.has_voice(z.id) { return true } }
+    false
+}
+
+/// Whether something may be read aloud unasked: never over an adhan, a recitation, someone reading to the
+/// microphone or another sound, nor while the user is away.
+fn App.may_speak(a: App) -> bool {
+    !a.s.muted && a.s.zikr_volume > 0 && a.presence is .Here && a.engine.audio is .Idle && !a.player.on && a.hearing == NO_SOUND && a.ear.live is .Off && a.train is .Off | .Held
+}
+
+fn App.speak(mut a: App, move o: Out) {
+    if !a.may_speak() { return }
+    a.hearing = SAID
+    a.said_at = a.now
+    a.out.push(move o)
+}
+
+/// The next short zikr for a popup: ones that fit a small card, in turn. When they are read aloud, only
+/// those with a recording.
+fn App.popup_zikr(mut a: App) {
     let n: u64 = a.items.len()
+    // Without any recording the cards are silent ones.
+    let aloud: bool = a.s.popup_voice && a.may_speak() && a.any_voice()
+    // «أصبحنا» is not for the evening, nor «أمسينا» for the morning.
+    let other: u8 = if a.now >= a.today.at[0] && a.now < a.today.at[3] { 1 } else { 0 }
     for step in 1..n + 1 {
         let ix: u64 = (a.last_zikr + step * 7) % n
         let len: u64 = a.items[ix].text.len()
         let cat: u8 = a.items[ix].cat
-        if len < 190 && (cat == 0 || cat == 1 || cat == 4 || cat == 7 || cat >= 8) && a.items[ix].repeat <= 100 {
+        if len < 190 && cat != other && (cat == 0 || cat == 1 || cat == 4 || cat == 7 || cat >= 8) && a.items[ix].repeat <= 100 {
+            let say: Option<Out> = if aloud { a.spoken(a.items[ix].id) } else { .None }
+            if aloud && say is .None { continue }
             a.last_zikr = ix
+            let id: i64 = a.items[ix].id
             let times: u32 = a.items[ix].repeat
-            a.offer(.Zikr { id: a.items[ix].id, left: if times > 10 { 3u32 } else { times } })
+            a.offer(.Zikr { id, left: if times > 10 { 3u32 } else { times } })
+            // Another card may have kept its place.
+            if a.toast is .Zikr { id: shown, .. } && shown == id && say is .Some(o) { a.speak(o) }
             return
         }
     }
@@ -631,6 +700,14 @@ priv fn App.announce(mut a: App, kind: u8, at: i64, late: bool) {
         azkar.engine.MORNING => { if !a.is_finished(0) { a.offer(note("أذكار الصباح", "ابدأ يومك بذكر الله", .OpenCat(0))) } },
         azkar.engine.EVENING => { if !a.is_finished(1) { a.offer(note("أذكار المساء", "اختم نهارك بذكر الله", .OpenCat(1))) } },
         azkar.engine.SLEEP => { a.offer(note("أذكار النوم", "لا تنس أذكار النوم قبل أن تنام", .OpenCat(2))) },
+        azkar.engine.QIYAM => { a.offer(note("الثلث الأخير من الليل", "وقت القيام والدعاء والاستغفار، حتى ${azkar.ar.clock(a.fajr_ahead() + a.zone, a.s.hours24)}", .Go(.Prayer))) },
+        azkar.engine.DUHA => { a.offer(note("صلاة الضحى", "أقلها ركعتان، ووقتها حتى ${azkar.ar.clock(azkar.engine.duha(a.today).1 + a.zone, a.s.hours24)}", .Go(.Prayer))) },
+        azkar.engine.IMSAK => {
+            let left: i64 = (a.fajr_ahead() - a.now + 59) / 60
+            a.offer(note("اقترب الفجر", "بقي ${azkar.ar.counted(left.to_u64(), "دقيقة", "دقيقتان", "دقائق", "دقيقة")} على الأذان، والأكل مباح حتى يطلع الفجر", .Go(.Prayer)))
+        },
+        azkar.engine.BLESS => { a.offer(note(if weekday(a.day) == 5 { "يوم الجمعة" } else { "ليلة الجمعة" }, "أكثر من الصلاة على النبي ﷺ", .OpenItem(BLESSING))) },
+        azkar.engine.HOUR => { a.offer(note("ساعة الإجابة", "آخر ساعة بعد العصر أرجى ما تكون، فأكثر من الدعاء حتى المغرب", .OpenCat(9))) },
         azkar.engine.KAHF => { a.offer(note("جمعة مباركة", "سورة الكهف، وأكثر من الصلاة على النبي ﷺ", .Surah(17))) },
         azkar.engine.WIRD => { a.offer(note("ورد القرآن", "لم يفت الوقت لقراءة وردك اليوم", .QuranTab(3))) },
         azkar.engine.SUHOOR => { a.offer(note("وقت السحور", "تسحروا فإن في السحور بركة", .Go(.Prayer))) },
@@ -646,6 +723,21 @@ priv fn App.announce(mut a: App, kind: u8, at: i64, late: bool) {
     }
 }
 
+/// «اللهم صل وسلم على نبينا محمد» in the bundled library.
+pub const BLESSING: i64 = 46
+
+/// The next Fajr.
+pub fn App.fajr_ahead(a: App) -> i64 { if a.now < a.today.at[0] { a.today.at[0] } else { a.tomorrow.at[0] } }
+
+/// The night that is now, or the one to come: its Maghrib and its Fajr.
+pub fn App.night(a: App) -> (i64, i64) { if a.now < a.today.at[0] { (a.yesterday.at[4], a.today.at[0]) } else { (a.today.at[4], a.tomorrow.at[0]) } }
+
+/// The day of Ramadan that is being fasted, or whose night this is: its times.
+pub fn App.fast(a: App) -> Option<azkar.prayer.Times> {
+    let day: i64 = if a.now < a.today.at[4] { a.day } else { a.day + 1 }
+    if a.hijri(day) is .Some(h) && h.month == 9 { .Some(if day == a.day { a.today } else { a.tomorrow }) } else { .None }
+}
+
 pub fn App.is_finished(a: App, cat: u8) -> bool {
     for f in a.finished { if f.0 == a.day && f.1 == cat { return true } }
     false
@@ -657,8 +749,12 @@ priv fn App.run(mut a: App, fx: Vec<azkar.engine.Effect>) {
             .Save => a.out.push(.SaveFired),
             .Announce { kind, at, late } => a.announce(kind, at, late),
             .Zikr => { if a.presence is .Here { a.popup_zikr() } },
+            .Salawat => {
+                if a.s.salawat_own.len() > 0 { a.speak(.Say { file: "salawat/${a.s.salawat_own}", own: true }) } else if a.bundled { a.speak(.Say { file: "salawat", own: false }) } else if a.presence is .Here { a.offer(.Zikr { id: BLESSING, left: 1 }) }
+            },
             .StopSound => a.out.push(.Stop),
             .StartSound(kind) => {
+                a.read_stop(.Held)
                 a.hearing = NO_SOUND
                 if a.s.adhan[kind.to_u64()] != 2 && !a.s.muted { a.yield_sound(); a.update(.Hush) }
                 let mode: u64 = a.s.adhan[kind.to_u64()]
@@ -685,6 +781,8 @@ pub fn App.clock(mut a: App, now: i64, zone: i64, presence: azkar.host.Presence)
         for p in mut a.presets { p.today = 0 }
     }
     if a.turn_at > 0 && (now >= a.turn_at || a.turn_at > now + 5) { a.next_zikr() }
+    // The player never said that it was done.
+    if a.hearing == SAID && (now > a.said_at + azkar.engine.LONGEST || now < a.said_at) { a.hush() }
     let fx: Vec<azkar.engine.Effect> = a.engine.tick(now, a.agenda, a.quiet())
     a.run(fx)
     if !(a.toast is .None) {
@@ -728,6 +826,10 @@ priv fn App.set(mut a: App, knob: Knob, to: i64) {
         .PopupMinutes => { a.s.popup_minutes = to },
         .PopupCorner => { a.s.popup_corner = u },
         .PopupSeconds => { a.s.popup_seconds = to },
+        .PopupVoice => { a.s.popup_voice = b(to) },
+        .SalawatMinutes => { a.s.salawat_minutes = to },
+        .SalawatOurs => { a.s.salawat_own = "" },
+        .ZikrVolume => { a.s.zikr_volume = u; if a.hearing == SAID || a.hearing == LISTED { a.out.push(.Volume) } },
         .Theme => { a.s.theme = u },
         .Companion => { a.s.companion = u },
         .FontStep => { a.s.font_step = u },
@@ -741,11 +843,17 @@ priv fn App.set(mut a: App, knob: Knob, to: i64) {
         .RemindFast => { a.s.remind_fast = b(to) },
         .RemindWird => { a.s.remind_wird = b(to) },
         .RemindSleep => { a.s.remind_sleep = b(to) },
+        .RemindQiyam => { a.s.remind_qiyam = b(to) },
+        .RemindDuha => { a.s.remind_duha = b(to) },
+        .RemindBless => { a.s.remind_bless = b(to) },
+        .RemindHour => { a.s.remind_hour = b(to) },
+        .ImsakMinutes => { a.s.imsak_minutes = to },
+        .ListRepeat => { a.s.list_repeat = u; if a.train is .Read { a.read_on() } },
         .Pill => { a.s.pill = b(to) },
         .StartHidden => { a.s.start_hidden = b(to) },
         .Muted => {
             a.s.muted = b(to)
-            if a.s.muted { a.run(a.engine.mute()) }
+            if a.s.muted { a.run(a.engine.mute()); a.hush(); a.read_stop(.Held) }
         },
     }
     a.changed()
@@ -845,6 +953,11 @@ priv fn App.open_leaf(mut a: App, page: i64) {
 }
 
 pub fn App.update(mut a: App, msg: Msg) {
+    a.act(msg)
+    a.read_along()
+}
+
+priv fn App.act(mut a: App, msg: Msg) {
     match msg {
         .Tick => (),
         .Go(p) => {
@@ -1027,6 +1140,7 @@ pub fn App.update(mut a: App, msg: Msg) {
         .BySilver(on) => { a.by_silver = on },
         .PickSound => a.out.push(.PickSound { fajr: false }),
         .PickFajr => a.out.push(.PickSound { fajr: true }),
+        .PickSalawat => a.out.push(.PickSalawat),
         .CopyItem => {
             let .Some(ix) = a.current() else { return }
             let z: view azkar.store.Item = a.items[ix]
@@ -1102,8 +1216,16 @@ pub fn App.update(mut a: App, msg: Msg) {
         .PlayZikr(id) => {
             a.run(a.engine.mute())
             a.yield_sound()
-            if a.clip(id) is .Some(name) { a.out.push(.PlayZikr(name)) }
+            a.read_off()
+            if a.spoken(id) is .Some(o) { a.hearing = SAID; a.said_at = a.now; a.out.push(move o) }
         },
+        .ReadList(cat) => {
+            a.open_list(cat)
+            a.main_open = true
+            a.read_on()
+        },
+        .ReadToggle => { if a.train is .Read | .Yours { a.read_stop(.Held) } else { a.read_on() } },
+        .ReadOff => a.read_off(),
         .Voice(i) => { if i < a.voices.len() { a.s.voice = a.voices[i].clone(); a.changed() } },
         .TestSound(t) => {
             a.run(a.engine.mute())
@@ -1133,11 +1255,12 @@ pub fn App.update(mut a: App, msg: Msg) {
         },
         .ToastClose => {
             if a.toast is .Adhan { .. } { a.run(a.engine.mute()) }
+            if a.toast is .Zikr { .. } { a.hush() }
             a.close_toast()
         },
         .Dnd(minutes) => {
             a.dnd_until = if minutes == 0 { 0 } else if minutes < 0 { (a.day + 1) * DAY - a.zone + 6 * 3600 } else { a.now + minutes * 60 }
-            if a.dnd() { a.run(a.engine.mute()); a.toast = .None; a.waiting = [] }
+            if a.dnd() { a.run(a.engine.mute()); a.hush(); a.toast = .None; a.waiting = [] }
         },
         .Companion => {
             a.greeting += 1
@@ -1183,6 +1306,9 @@ priv fn App.set_pages(mut a: App, pages: i64) {
     a.write(.Wird { day: today, pages })
 }
 
+/// Ends what is being read aloud unasked.
+fn App.hush(mut a: App) { if a.hearing == SAID { a.hearing = NO_SOUND; a.out.push(.Stop) } }
+
 /// The dua said after hearing the adhan, in the bundled library.
 pub const DUA_AFTER: i64 = 81
 
@@ -1194,6 +1320,7 @@ priv fn App.host(mut a: App, cmd: u32) {
     if cmd == azkar.host.FETCHED { a.out.push(.Fetched); return }
     if cmd == azkar.host.HEARD { a.out.push(.EarHeard); return }
     if cmd == azkar.host.SOUND_ENDED && a.player.sounding && !(a.engine.audio is .Playing(_)) { a.recited(); return }
+    if cmd == azkar.host.SOUND_ENDED && a.hearing == LISTED && !(a.engine.audio is .Playing(_)) { a.read_heard(); return }
     if cmd == azkar.host.SOUND_ENDED {
         let was: azkar.engine.Audio = a.engine.audio
         a.hearing = NO_SOUND
@@ -1228,7 +1355,7 @@ priv fn App.host(mut a: App, cmd: u32) {
 
 /// How soon the app must look at the clock again, in milliseconds.
 pub fn App.tick_ms(a: App) -> u64 {
-    if a.main_open || !(a.toast is .None) { return 1000 }
+    if a.main_open || !(a.toast is .None) || a.train is .Read { return 1000 }
     let wake: i64 = a.engine.next_wake(a.now, a.agenda) - a.now
     let most: i64 = if a.s.pill { 20 } else { 30 }
     let s: i64 = if wake < most { wake } else { most }

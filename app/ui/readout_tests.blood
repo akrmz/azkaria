@@ -1,0 +1,135 @@
+/// A list read aloud, and the reminders of the night, the forenoon, Friday and Ramadan.
+namespace azkar.app
+
+/// Lets each reading end, and answers what was read until it stops or waits; `most` guards against no end.
+priv fn hear_out(mut a: App, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for _ in 0..most {
+        for x in said(mut a) { out.push(x.clone()) }
+        if !(a.train is .Read) { break }
+        a.update(.Host(azkar.host.SOUND_ENDED))
+    }
+    out
+}
+
+/// Only these zikrs have a voice.
+priv fn voiced(ids: [i64]) -> App {
+    let a: App = fresh()
+    a.items.retain { z => z.cat == 0 && z.id < 24 }
+    for id in ids { a.clips.push("$id.mp3") }
+    a
+}
+
+test "a list is read in its order, each as often as it is said, and counted" {
+    let a: App = voiced([1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23])
+    a.update(.ReadList(0))
+    assert a.page is .Reader && a.train is .Read
+    let got: Vec<str> = hear_out(mut a, 200)
+    let want: u64 = 0
+    for z in a.items { want += z.repeat.to_u64(); assert a.count_of(z.id) == z.repeat }
+    assert got.len() == want && got[0] == "own zikr/1.mp3" && got[1] == "own zikr/3.mp3" && got[3] == "own zikr/3.mp3" && got[4] == "own zikr/5.mp3"
+    assert a.train is .Off && a.is_finished(0) && a.hearing == NO_SOUND
+}
+
+test "once each, up to ten, or the whole count" {
+    let times: [u64; 3] = [2, 20, 110]
+    for mode in 0..3 {
+        let a: App = fresh()
+        a.items.retain { z => z.id == 37 || z.id == 46 }
+        a.s.list_repeat = mode
+        a.update(.ReadList(0))
+        assert hear_out(mut a, 300).len() == times[mode]
+    }
+}
+
+test "what has no recording waits for the user, and the voice goes on after it" {
+    let a: App = fresh()
+    a.items.retain { z => z.id == 15 || z.id == 16 || z.id == 20 || z.id == 34 }
+    a.update(.ReadList(1))
+    // The first has none: nothing is heard until it was said four times.
+    assert a.train is .Yours && said(mut a) == []
+    for _ in 0..4 { a.update(.Count) }
+    assert a.train is .Yours
+    a.update(.Advance(a.turn))
+    assert a.train is .Read && a.at == 1
+    assert hear_out(mut a, 9) == ["afini", "afini", "afini"]
+    assert a.train is .Yours && a.count_of(20) == 3
+    // The user's own recording is enough to go on.
+    a.clips = ["34.mp3"]
+    a.update(.ReadToggle)
+    a.update(.ReadToggle)
+    assert said(mut a) == ["own zikr/34.mp3"]
+}
+
+test "the reading follows the page, pauses, goes on, and ends when the list is left" {
+    let a: App = voiced([1, 3, 5, 7])
+    a.update(.ReadList(0))
+    let _ = said(mut a)
+    a.update(.Step(2))
+    assert said(mut a) == ["own zikr/5.mp3"] && a.train is .Read
+    a.update(.ReadToggle)
+    assert a.train is .Held && said(mut a) == ["stop"]
+    a.update(.Host(azkar.host.SOUND_ENDED))
+    assert a.count_of(5) == 0
+    a.update(.Step(1))
+    assert a.train is .Held && said(mut a) == []
+    a.update(.ReadToggle)
+    assert said(mut a) == ["own zikr/7.mp3"]
+    a.update(.HideMain)
+    assert a.train is .Read && a.tick_ms() == 1000
+    a.update(.Go(.Home))
+    assert a.train is .Off && said(mut a) == ["stop"]
+}
+
+test "a list being read gives way to the adhan, and nothing else is read over it" {
+    let a: App = voiced([1, 3])
+    a.update(.Set { knob: .SalawatMinutes, to: 5 })
+    a.update(.ReadList(0))
+    let _ = said(mut a)
+    assert !a.may_speak()
+    let at: i64 = a.next_prayer().at
+    let _ = a.clock(at + 1, 10800, .Here)
+    assert a.train is .Held && a.engine.audio is .Playing(_) && a.hearing == NO_SOUND
+    // The adhan's end is not taken for the end of a zikr.
+    a.update(.Host(azkar.host.SOUND_ENDED))
+    assert a.train is .Held && a.count_of(1) == 0
+}
+
+const RAMADAN_NOON: i64 = 1803549600
+/// Friday 2026-09-18, about noon in Cairo.
+const FRIDAY: i64 = 1789722000
+
+test "the night's last third, Duha, Friday and imsak come at their times, and only when asked for" {
+    let s: azkar.core.Settings = azkar.core.Settings { remind_qiyam: true, remind_duha: true, ..azkar.core.Settings {} }.clean()
+    let seen: [u64; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for k: i64 in 0i64..7i64 {
+        let day: i64 = FRIDAY / DAY + k
+        let t: azkar.prayer.Times = azkar.engine.times_on(s, day, 7200)
+        let next: azkar.prayer.Times = azkar.engine.times_on(s, day + 1, 7200)
+        for x in azkar.engine.agenda(s, FRIDAY + k * DAY) {
+            if x.day != day { continue }
+            seen[x.kind.to_u64()] += 1
+            if x.kind == azkar.engine.QIYAM {
+                assert x.at > t.at[5] && x.until < next.at[0]
+                assert std.i64.abs((next.at[0] - x.at) * 3 - (next.at[0] - t.at[4])) < 4
+            }
+            if x.kind == azkar.engine.DUHA { assert x.at > t.at[1] + 1200 && x.until < t.at[2] }
+            if x.kind == azkar.engine.HOUR { assert weekday(day) == 5 && x.at > t.at[3] && x.at == t.at[4] - 3600 }
+            if x.kind == azkar.engine.BLESS { assert weekday(day) == 5 || (weekday(day) == 4 && x.at > t.at[4]) }
+        }
+    }
+    assert seen[azkar.engine.QIYAM.to_u64()] == 7 && seen[azkar.engine.DUHA.to_u64()] == 7 && seen[azkar.engine.HOUR.to_u64()] == 1 && seen[azkar.engine.BLESS.to_u64()] == 2 && seen[azkar.engine.IMSAK.to_u64()] == 0
+    for x in azkar.engine.agenda(azkar.core.Settings {}.clean(), FRIDAY) { assert x.kind != azkar.engine.QIYAM && x.kind != azkar.engine.DUHA }
+}
+
+test "in Ramadan the imsak comes before Fajr, and the fast shown is the one of its night" {
+    let a: App = App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), RAMADAN_NOON, 7200)
+    assert a.hijri(a.day) is .Some(h) && h.month == 9
+    let found: bool = false
+    for x in a.agenda { if x.kind == azkar.engine.IMSAK && x.at == a.tomorrow.at[0] - 600 && x.until == a.tomorrow.at[0] { found = true } }
+    assert found
+    assert a.fast() is .Some(t) && t.at[4] == a.today.at[4]
+    a.now = a.today.at[4] + 60
+    assert a.fast() is .Some(u) && u.at[0] == a.tomorrow.at[0]
+    assert fresh().fast() is .None
+}

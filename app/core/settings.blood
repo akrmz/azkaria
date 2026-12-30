@@ -36,6 +36,13 @@ namespace azkar.core
     popup_minutes: i64 = 30
     popup_corner: u64 = 0
     popup_seconds: i64 = 20
+    /// The zikr on a card is read aloud.
+    popup_voice: bool = false
+    /// Minutes between spoken reminders to bless the Prophet; 0 for none.
+    salawat_minutes: i64 = 0
+    /// The user's own recording for it; empty for the bundled one.
+    salawat_own: str = ""
+    zikr_volume: u64 = 60
     /// 0 follows the sun, 1 parchment, 2 night.
     theme: u64 = 0
     /// 0 lantern, 1 crescent, 2 masjid, 3 none.
@@ -51,6 +58,16 @@ namespace azkar.core
     remind_fast: bool = true
     remind_wird: bool = false
     remind_sleep: bool = false
+    /// The last third of the night, and the Duha prayer.
+    remind_qiyam: bool = false
+    remind_duha: bool = false
+    /// Friday: blessings on the Prophet, and the hour in which a dua is answered.
+    remind_bless: bool = true
+    remind_hour: bool = true
+    /// Minutes before Fajr that the fast is prepared for in Ramadan; 0 for no reminder.
+    imsak_minutes: i64 = 10
+    /// How often each zikr of a list is read aloud: 0 once, 1 up to ten times, 2 its whole count.
+    list_repeat: u64 = 1
     pill: bool = false
     pill_x: i64 = -1
     pill_y: i64 = -1
@@ -153,6 +170,11 @@ pub fn Settings.clean(s: Settings) -> Settings {
         popup_minutes: if s.popup_minutes <= 0 { 0 } else { clamp(s.popup_minutes, 5, 240) },
         popup_corner: at_most(s.popup_corner, 3, 0),
         popup_seconds: clamp(s.popup_seconds, 5, 120),
+        salawat_minutes: if s.salawat_minutes <= 0 { 0 } else { clamp(s.salawat_minutes, 5, 240) },
+        salawat_own: plain(s.salawat_own),
+        imsak_minutes: if s.imsak_minutes <= 0 { 0 } else { clamp(s.imsak_minutes, 5, 30) },
+        list_repeat: at_most(s.list_repeat, 2, 1),
+        zikr_volume: at_most(s.zikr_volume, 100, 60),
         theme: at_most(s.theme, 2, 0),
         companion: at_most(s.companion, 3, 0),
         font_step: at_most(s.font_step, 5, 2),

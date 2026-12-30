@@ -1,7 +1,7 @@
 #requires -Version 7
 # Builds everything a release needs into dist/<version>: the setup program, the portable zip, latest.json
 # (what running copies look at to find a newer version) and the checksums. Run from anywhere; needs blood and LLVM.
-param([string]$Out = '')
+param([string]$Out = '', [switch]$Recordings)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $llvm = 'C:\Program Files\LLVM\bin'
@@ -41,6 +41,11 @@ Copy-Item pkg/ui/LICENSE "$app/licenses/Blood-ui-MIT.txt"
 Copy-Item pkg/ui/win/DirectX-Headers.LICENSE "$app/licenses/DirectX-Headers.txt"
 Copy-Item assets/fonts/Amiri-OFL.txt, assets/fonts/IBMPlex-OFL.txt, docs/Tanzil-notice.txt, docs/Tafsir-notice.txt, docs/Unicode-license.txt "$app/licenses"
 Copy-Item assets/sounds/CREDITS.txt "$app/licenses/Sounds.txt"
+# Azkar read aloud, for trials only: there is no permission yet to pass the recordings on.
+if ($Recordings) {
+    Copy-Item assets/zikr "$app/assets" -Recurse
+    Copy-Item "$app/assets/zikr/CREDITS.txt" "$app/licenses/Azkar-voice.txt"
+}
 # The user's part of the README as plain text.
 $text = ((Get-Content README.md -Raw -Encoding utf8) -split "\n---\r?\n")[0] -replace '(?m)^!\[.*\)\s*$', '' -replace '\[([^\]]+)\]\(([^)]+)\)', '$1 ($2)' -replace '</?(div|img|p|a|b|br)\b[^>]*>', '' -replace '[`*]', '' -replace '(?m)^#+ ', ''
 Set-Content "$app/README.txt" $text.Trim() -Encoding utf8BOM

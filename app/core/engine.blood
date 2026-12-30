@@ -17,6 +17,11 @@ pub const WIRD: u8 = 19u8
 pub const SUHOOR: u8 = 20u8
 pub const OCCASION: u8 = 21u8
 pub const SLEEP: u8 = 22u8
+pub const QIYAM: u8 = 23u8
+pub const DUHA: u8 = 24u8
+pub const IMSAK: u8 = 25u8
+pub const BLESS: u8 = 26u8
+pub const HOUR: u8 = 27u8
 
 /// The five prayers as indexes into the six daily times.
 pub const PRAYERS: [u8; 5] = [0u8, 2u8, 3u8, 4u8, 5u8]
@@ -25,6 +30,8 @@ pub const AUDIBLE: i64 = 300
 pub const SNOOZE: i64 = 300
 /// No recording is this long: after it the player is taken to have failed silently.
 pub const LONGEST: i64 = 900
+/// Between a zikr and the reminder to bless the Prophet when both are due.
+const APART: i64 = 20
 const DAY: i64 = 86400
 
 /// One announcement: may be made from `at` until just before `until`.
@@ -46,6 +53,8 @@ const DAY: i64 = 86400
     Save
     Announce { kind: u8, at: i64, late: bool }
     Zikr
+    /// The spoken reminder to bless the Prophet.
+    Salawat
     StopSound
     StartSound { kind: u8 }
 }
@@ -58,6 +67,8 @@ const DAY: i64 = 86400
     snooze_kind: u8 = 0
     popup_at: i64 = 0
     popup_every: i64 = 0
+    salawat_at: i64 = 0
+    salawat_every: i64 = 0
 }
 
 pub fn Fired.has(f: Fired, day: i64, kind: u8) -> bool {
@@ -101,6 +112,7 @@ pub fn Engine.tick(mut e: Engine, now: i64, agenda: [Slot], quiet: bool) -> Vec<
     }
     if quiet {
         if e.popup_every > 0 && e.popup_at < now + 30 { e.popup_at = now + 30 }
+        if e.salawat_every > 0 && e.salawat_at < now + 50 { e.salawat_at = now + 50 }
         return out
     }
     for s in agenda {
@@ -141,6 +153,15 @@ pub fn Engine.tick(mut e: Engine, now: i64, agenda: [Slot], quiet: bool) -> Vec<
             if e.audio is .Idle { out.push(.Zikr) }
         }
     }
+    if e.salawat_every > 0 {
+        if e.salawat_at == 0 || e.salawat_at > now + e.salawat_every { e.salawat_at = now + e.salawat_every }
+        // Not over a zikr that may be read at the same moment.
+        if e.popup_every > 0 && e.popup_at == now + e.popup_every && now >= e.salawat_at { e.salawat_at = now + APART }
+        if now >= e.salawat_at {
+            e.salawat_at = now + e.salawat_every
+            if e.audio is .Idle { out.push(.Salawat) }
+        }
+    }
     out
 }
 
@@ -168,6 +189,7 @@ pub fn Engine.next_wake(e: Engine, now: i64, agenda: [Slot]) -> i64 {
     for s in agenda { if s.at > now && s.at < at && !e.fired.has(s.day, s.kind) { at = s.at } }
     if e.snooze_at > now && e.snooze_at < at { at = e.snooze_at }
     if e.popup_every > 0 && e.popup_at > now && e.popup_at < at { at = e.popup_at }
+    if e.salawat_every > 0 && e.salawat_at > now && e.salawat_at < at { at = e.salawat_at }
     at
 }
 
@@ -180,6 +202,18 @@ pub fn times_on(s: azkar.core.Settings, day: i64, zone: i64) -> azkar.prayer.Tim
     let ramadan: bool = azkar.hijri.from_days(day, s.hijri_adjust) is .Some(h) && h.month == 9
     azkar.prayer.times(day, s.place(), s.rules(ramadan), zone)
 }
+
+/// When the last third of a night begins: the night is from Maghrib to Fajr.
+pub fn last_third(maghrib: i64, fajr: i64) -> i64 { fajr - (fajr - maghrib) / 3 }
+
+/// The time of the Duha prayer: from when the sun has risen a spear's length to a little before noon.
+pub fn duha(t: azkar.prayer.Times) -> (i64, i64) { (t.at[1] + 1200, t.at[2] - 900) }
+
+/// The last hour of Friday, the likeliest for a dua to be answered.
+pub fn friday_hour(t: azkar.prayer.Times) -> i64 { t.at[4] - 3600 }
+
+/// Leaves out a slot that a very short night or day has emptied.
+priv fn put(mut out: Vec<Slot>, s: Slot) { if s.until > s.at { out.push(s) } }
 
 /// Everything that could be announced from the day before `now` to the day after, in time order.
 pub fn agenda(s: azkar.core.Settings, now: i64) -> Vec<Slot> {
@@ -204,10 +238,17 @@ pub fn agenda(s: azkar.core.Settings, now: i64) -> Vec<Slot> {
         if s.remind_sleep { out.push(Slot { day, kind: SLEEP, at: t.at[5] + 7200, until: t.at[5] + 14400 }) }
         if s.remind_wird { out.push(Slot { day, kind: WIRD, at: t.at[4] + 1500, until: t.at[4] + 14400 }) }
         let weekday: u64 = azkar.core.mod_floor(day + 4, 7).to_u64()
+        if s.remind_qiyam { put(mut out, Slot { day, kind: QIYAM, at: last_third(t.at[4], after.at[0]), until: after.at[0] - 900 }) }
+        if s.remind_duha { put(mut out, Slot { day, kind: DUHA, at: (duha(t).0 + duha(t).1) / 2, until: duha(t).1 - 600 }) }
+        // The night of Friday begins on Thursday at sunset.
+        if s.remind_bless && weekday == 4 { put(mut out, Slot { day, kind: BLESS, at: t.at[4] + 2400, until: t.at[4] + 14400 }) }
+        if s.remind_bless && weekday == 5 { put(mut out, Slot { day, kind: BLESS, at: t.at[2] + 5400, until: friday_hour(t) }) }
+        if s.remind_hour && weekday == 5 { put(mut out, Slot { day, kind: HOUR, at: friday_hour(t), until: t.at[4] - 300 }) }
         if s.remind_kahf && weekday == 5 { out.push(Slot { day, kind: KAHF, at: t.at[1] + 7200, until: t.at[4] }) }
         if azkar.hijri.from_days(day, s.hijri_adjust) is .Some(h) {
             let o: azkar.hijri.Occasion = azkar.hijri.occasion(h, weekday)
             if o is .Ramadan | .LastTen { out.push(Slot { day, kind: SUHOOR, at: t.at[0] - 3600, until: t.at[0] - 600 }) }
+            if s.imsak_minutes > 0 && o is .Ramadan | .LastTen { out.push(Slot { day, kind: IMSAK, at: t.at[0] - s.imsak_minutes * 60, until: t.at[0] }) }
             if o is .EidFitr | .EidAdha | .Arafah | .Ashura | .NewYear { out.push(Slot { day, kind: OCCASION, at: t.at[1] + 1200, until: t.at[4] }) }
         }
         if s.remind_fast && azkar.hijri.from_days(day + 1, s.hijri_adjust) is .Some(h) {

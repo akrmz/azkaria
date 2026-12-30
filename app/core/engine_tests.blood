@@ -41,7 +41,7 @@ priv fn play(mut w: World, fx: Vec<Effect>, bug: u8) {
                     }
                 }
             },
-            .Zikr => (),
+            .Zikr | .Salawat => (),
             .StopSound => { if bug != 2 { w.sounding = 0 } },
             .StartSound(_) => {
                 if w.sounding > 0 { w.overlap = true }

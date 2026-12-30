@@ -1,0 +1,90 @@
+/// A list of azkar read aloud one after another, each as often as it is said, with its text on the page.
+namespace azkar.app
+
+/// `Yours`: there is no recording of this one, so the user reads it and the voice goes on after it.
+@derive(Copy, Eq) pub enum Train { Off, Read, Yours, Held }
+
+/// How often each is read in a row: once, up to ten times, or its whole count.
+pub const REPEATS: [str; 3] = ["مرة لكل ذكر", "حتى ١٠ مرات", "العدد كاملًا"]
+const MOST: [u32; 3] = [1, 10, 100000]
+
+/// Whether a list has anything to read aloud.
+pub fn App.readable(a: App) -> bool {
+    for id in a.reading { if a.has_voice(id) { return true } }
+    false
+}
+
+/// The same of a category that is not open.
+pub fn App.cat_voice(a: App, cat: u8) -> bool {
+    for z in a.items { if z.cat == cat && a.has_voice(z.id) { return true } }
+    false
+}
+
+pub fn App.has_voice(a: App, id: i64) -> bool { a.spoken(id) is .Some(_) }
+
+/// Starts with the zikr on the page.
+fn App.read_on(mut a: App) {
+    let .Some(ix) = a.current() else { a.read_off(); return }
+    if a.engine.audio is .Playing(_) { a.say("يُرفع الأذان الآن. ابدأ بعده"); a.train = .Held; return }
+    let id: i64 = a.items[ix].id
+    let repeat: u32 = a.items[ix].repeat
+    let had: u32 = a.count_of(id)
+    let times: u32 = if had < repeat { repeat - had } else { repeat }
+    let most: u32 = MOST[a.s.list_repeat]
+    a.train_id = id
+    a.train_left = if times < most { times } else { most }
+    a.read_one()
+}
+
+fn App.read_one(mut a: App) {
+    let .Some(o) = a.spoken(a.train_id) else {
+        if a.hearing == LISTED { a.hearing = NO_SOUND; a.out.push(.Stop) }
+        // One that was said before is not asked for again.
+        let done: bool = if a.item_ix(a.train_id) is .Some(ix) { a.count_of(a.train_id) >= a.items[ix].repeat } else { true }
+        if done { a.read_next() } else { a.train = .Yours }
+        return
+    }
+    if a.player.on { a.stop_reciting() }
+    a.train = .Read
+    a.hearing = LISTED
+    a.out.push(move o)
+}
+
+/// On to the one after it, or the end of the list.
+fn App.read_next(mut a: App) {
+    if a.at + 1 >= a.reading.len() {
+        a.train = .Off
+        a.say("انتهت القراءة. تقبّل الله منك")
+        return
+    }
+    a.at += 1
+    a.turn += 1
+    a.read_on()
+}
+
+/// The recording has ended by itself: that was one of its count.
+fn App.read_heard(mut a: App) {
+    a.hearing = NO_SOUND
+    if !(a.train is .Read) { return }
+    let _ = a.count_item(a.train_id)
+    if a.train_left > 0 { a.train_left -= 1 }
+    if a.train_left > 0 { a.read_one() } else { a.read_next() }
+}
+
+/// Stops the voice; `to` is what is left: nothing, or a pause that can be gone on from.
+fn App.read_stop(mut a: App, to: Train) {
+    if a.train is .Off { return }
+    if a.hearing == LISTED { a.hearing = NO_SOUND; a.out.push(.Stop) }
+    a.train = to
+}
+
+fn App.read_off(mut a: App) { a.read_stop(.Off) }
+
+/// After anything the user did: another zikr on the page is read from its start, and leaving the list ends it.
+fn App.read_along(mut a: App) {
+    if a.train is .Off { return }
+    if !(a.page is .Reader) && !a.khushu { a.read_off(); return }
+    let .Some(ix) = a.current() else { a.read_off(); return }
+    if a.items[ix].id == a.train_id { return }
+    if a.train is .Held { a.train_id = a.items[ix].id } else { a.read_on() }
+}

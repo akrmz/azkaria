@@ -211,6 +211,7 @@ fn set_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, cat: u8) {
             txt(mut v, "a", about, 13.0, UI, l.soft)
             if days > 1 { txt(mut v, "s", "${azkar.ar.counted(days, "يوم", "يومان", "أيام", "يومًا")} على التوالي", 13.0, UI, l.gold) }
         }
+        if a.cat_voice(cat) { button(mut v, l, "hear", "استماع", .Plain, .ReadList(cat)) }
     }
 }
 
@@ -238,6 +239,57 @@ fn zone_note(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     }
 }
 
+/// In Ramadan: when the fast begins and ends, and how long is left.
+fn fasting(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    // The hour after sunset belongs to the dua of breaking the fast.
+    if a.now >= a.today.at[4] && a.now < a.today.at[4] + 3600 && a.hijri(a.day) is .Some(h) && h.month == 9 {
+        v.col("iftar", ui.Box { gap: 6.0, style: v.style(ui.Style { bg: .Some(l.tint), ..card(l) }) }) { mut v =>
+            txt(mut v, "h", "دعاء الإفطار", 13.5, BOLD, l.gold)
+            naskh(mut v, "t", shown(a, "ذَهَبَ الظَّمَأُ، وَابْتَلَّتِ الْعُرُوقُ، وَثَبَتَ الْأَجْرُ إِنْ شَاءَ اللَّهُ"), 25.0, l.ink)
+            txt(mut v, "s", "رواه أبو داود وحسنه الألباني", 13.0, UI, l.soft)
+        }
+        return
+    }
+    let .Some(t) = a.fast() else { return }
+    let imsak: i64 = t.at[0] - a.s.imsak_minutes * 60
+    let to: (str, i64) = if a.now < imsak { ("بقي على الإمساك", imsak) } else if a.now < t.at[0] { ("بقي على الفجر", t.at[0]) } else { ("بقي على الإفطار", t.at[4]) }
+    let part: f32 = if a.now < t.at[0] { 0.0 } else { (a.now - t.at[0]).to_f32() / (t.at[4] - t.at[0]).to_f32() }
+    v.row("fast", ui.Box { gap: 16.0, align: .Center, style: v.style(ui.Style { bg: .Some(l.tint), ..card(l) }) }) { mut v =>
+        dial(mut v, l, "d", part, "${n((part * 100.0).to_i64())}٪", 64.0, 6.0, 15.0)
+        v.col("w", ui.Box { gap: 0.0 }) { mut v =>
+            txt(mut v, "t", to.0, 13.5, UI, l.soft)
+            v.text("c", azkar.ar.countdown(to.1 - a.now), v.style(ui.Style { font: ui.Font { size_pt: 26.0, face: BOLD, explicit_face: true, tabular_digits: true, align: .Right }, color: .Some(l.ink) }))
+        }
+        if a.s.imsak_minutes > 0 { moment(a, l, mut v, "i", "الإمساك", imsak) }
+        moment(a, l, mut v, "f", "الفجر", t.at[0])
+        moment(a, l, mut v, "m", "الإفطار", t.at[4])
+    }
+}
+
+/// A clock time under its name.
+fn moment(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, key: str, name: str, at: i64) {
+    v.col(key, ui.Box { w: .Fixed(92.0), gap: 2.0 }) { mut v =>
+        line(mut v, "n", name, 13.5, UI, l.soft, .Center)
+        line(mut v, "t", clock_of(a, at), 16.0, BOLD, l.ink, .Center)
+    }
+}
+
+/// From Thursday's sunset to Friday's.
+fn friday(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let day: u64 = azkar.app.weekday(a.day)
+    let eve: bool = day == 4 && a.now >= a.today.at[4]
+    if !eve && !(day == 5 && a.now < a.today.at[4]) { return }
+    v.row("friday", ui.Box { gap: 10.0, align: .Center, style: v.style(card(l)) }) { mut v =>
+        v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+            txt(mut v, "t", if eve { "ليلة الجمعة" } else { "يوم الجمعة" }, 16.0, BOLD, l.ink)
+            let hour: i64 = azkar.engine.friday_hour(a.today)
+            txt(mut v, "a", if eve { "أكثر من الصلاة على النبي ﷺ" } else if a.now >= hour { "هذه آخر ساعة بعد العصر، فأكثر من الدعاء حتى المغرب" } else { "ساعة الإجابة أرجى ما تكون من ${clock_of(a, hour)} إلى المغرب" }, 13.0, UI, l.soft)
+        }
+        button(mut v, l, "bless", "الصلاة على النبي ﷺ", .Plain, .OpenItem(azkar.app.BLESSING))
+        button(mut v, l, "kahf", "سورة الكهف", .Plain, .Surah(17))
+    }
+}
+
 fn home(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     if !a.s.welcomed {
         let st: ui.StyleId = v.style(ui.Style { bg: .Some(l.tint), ..card(l) })
@@ -250,7 +302,9 @@ fn home(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         }
     }
     zone_note(a, l, mut v)
+    fasting(a, l, mut v)
     strip(a, l, mut v)
+    friday(a, l, mut v)
     v.row("sets", ui.Box { gap: 16.0 }) { mut v =>
         set_card(a, l, mut v, 0u8)
         set_card(a, l, mut v, 1u8)
@@ -365,6 +419,22 @@ fn sizer(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     button(mut v, l, "big", "أ+", .Quiet, .Set { knob: .FontStep, to: if a.s.font_step < 5 { a.s.font_step.to_i64() + 1 } else { 5 } })
 }
 
+/// Reads the whole list aloud, one zikr after another.
+fn read_bar(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.row("aloud", ui.Box { h: .Fixed(52.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(M, 6.0) }) { mut v =>
+        let on: bool = a.train is .Read | .Yours
+        button(mut v, l, "go", if on { "إيقاف مؤقت" } else if a.train is .Held { "متابعة" } else { "استماع متتابع" }, if on { .Chosen } else { .Main }, .ReadToggle, .Fixed(124.0))
+        let now: str = match a.train {
+            .Read => "تُقرأ الآن، والعدّاد يعدّ معها",
+            .Yours => "بلا تسجيل: اقرأه وعُدّه ثم نكمل",
+            .Held => "القراءة متوقفة",
+            .Off => "تُقرأ الأذكار واحدًا بعد آخر",
+        }
+        line(mut v, "t", now, 13.5, UI, if a.train is .Yours { l.gold } else { l.soft })
+        choices(mut v, l, "many", azkar.app.REPEATS, a.s.list_repeat) { i => azkar.app.Msg.Set { knob: .ListRepeat, to: i.to_i64() } }
+    }
+}
+
 fn reader(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let .Some(ix) = a.current() else {
         v.col("empty", ui.Box { pad: ui.Insets.all(M) }) { mut v => txt(mut v, "t", "لا يوجد ذكر هنا بعد", 16.0, UI, l.soft) }
@@ -387,7 +457,9 @@ fn reader(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
             button(mut v, l, "khushu", "خشوع", .Plain, .Khushu)
         }
     }
-    let room: f32 = v.height() - 68.0 - 52.0 - 172.0 - 20.0
+    let aloud: bool = a.reading.len() > 1 && a.readable()
+    if aloud { read_bar(a, l, mut v) }
+    let room: f32 = v.height() - 68.0 - 52.0 - 172.0 - 20.0 - (if aloud { 52.0 } else { 0.0 })
     v.scroll("text-${z.id}", ui.Box { h: .Fill, pad: ui.Insets { left: M, right: M, top: 8.0, bottom: 12.0 }, style: rail(mut v, l) }) { mut v => v.row("mid", ui.Box { justify: .Center }) { mut v =>
         v.col("card", ui.Box { gap: 12.0, max_w: WIDEST, min_h: room, justify: .Center, style: v.style(ui.Style { fade_enter: true, ..card(l, 28.0) }) }) { mut v =>
             naskh(mut v, "t", shown(a, z.text), SIZES[a.s.font_step], l.ink)
@@ -399,7 +471,7 @@ fn reader(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         button(mut v, l, "prev", "السابق", .Plain, .Step(-1), .Fixed(104.0))
         bead(a, l, mut v, "bead", had.to_f32() / z.repeat.to_f32(), if had >= z.repeat { "تم" } else { azkar.ar.num((z.repeat - had).to_u64()) }, if had >= z.repeat { "تقبل الله" } else { "من ${azkar.ar.num(z.repeat.to_u64())}" }, 152.0, .Count)
         button(mut v, l, "next", "التالي", if had >= z.repeat { .Main } else { .Plain }, .Step(1), .Fixed(104.0))
-        if a.clip(z.id) is .Some(_) { button(mut v, l, "hear", "استماع", .Plain, .PlayZikr(z.id)) } else { button(mut v, l, "record", "أضف صوتًا", .Quiet, .PickZikr(z.id)) }
+        if a.has_voice(z.id) { button(mut v, l, "hear", "استماع", .Plain, .PlayZikr(z.id)) } else { button(mut v, l, "record", "أضف صوتًا", .Quiet, .PickZikr(z.id)) }
         v.col("fav", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 22.0, hover_bg: .Some(l.raised), bg: .Some(l.paper) }) }) { mut v =>
             v.on_click(.Do(.Fav(z.id)))
             icon(mut v, "h", if z.fav { .HeartFull } else { .Heart }, 26.0, if z.fav { l.gold } else { l.soft })
@@ -441,6 +513,7 @@ const MODES: [str; 3] = ["أذان كامل", "تكبير قصير", "بلا ص�
 fn prayer(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let next: azkar.prayer.Next = a.next_prayer()
     zone_note(a, l, mut v)
+    fasting(a, l, mut v)
     // The iqamah of the prayer that is in now.
     for k in 0..5 {
         let p: u64 = if k == 0 { 0 } else { k + 1 }
@@ -466,6 +539,9 @@ fn prayer(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
                     v.text_box("t", clock_of(a, a.today.at[i]), .Fixed(92.0), .Fixed(28.0), v.style(ui.Style { font: ui.Font.aligned(17.0, BOLD, .Left), color: .Some(l.ink) }))
                 }
             }
+            let night: (i64, i64) = a.night()
+            let up: (i64, i64) = azkar.engine.duha(a.today)
+            txt(mut v, "x", "الثلث الأخير من الليل من ${clock_of(a, azkar.engine.last_third(night.0, night.1))} · الضحى من ${clock_of(a, up.0)} إلى ${clock_of(a, up.1)}", 13.0, UI, l.soft)
             txt(mut v, "m", "${azkar.prayer.METHODS[a.s.method].name} · العصر ${if a.s.hanafi { "حنفي" } else { "شافعي ومالكي وحنبلي" }}", 13.0, UI, l.soft)
         }
         v.col("qibla", ui.Box { w: .Fixed(296.0), gap: 8.0, align: .Center, style: v.style(card(l)) }) { mut v =>

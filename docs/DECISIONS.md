@@ -134,6 +134,18 @@ The Windows notification (this found a bug: Windows refused every one, because a
 
 A surah was downloaded from EveryAyah.com and recited through to its last verse. An older build (1.9.9) found the first release on GitHub, downloaded it, checked it and replaced itself: the installed copy by its button, the portable one unattended in the tray. The setup program was tried on a fresh folder, over a running copy, with a locked file, after a cut-off change, and removed again. All of it ran in folders and a registry key of its own.
 
+## Azkar read aloud
+
+Off until the user asks for it. `Engine` says when (`Zikr`, `Salawat`), `App.may_speak` whether: never over an adhan, a recitation, the microphone or another sound, nor when muted, in do not disturb or away. What is missed is dropped, not queued. When both are due together the reminder waits 20 seconds.
+
+Cards read aloud are only those with a recording: the user's own of that zikr, or one in `SPOKEN`. The bundled files are in `assets/zikr`, which is **neither in the repository nor in a release**: the reading was published by IslamHouse.com in 2010, and no permission to pass it on was found. `tools/release.ps1 -Recordings` puts them in a trial. Without them `App.bundled` is false: only the user's own recordings are heard, and the reminders are silent cards. Each file was heard back by the speech model and compared with its text.
+
+A list is read by `readout.blood`: each zikr as often as it is said (or once, or up to ten times), counted as it is heard. One without a recording waits until the user has said it. The adhan, mute and leaving the list stop it. Five of the evening have no recording, because the reciter read «أصبحنا» only; his words are not cut and joined to make «أمسينا».
+
+## Night, forenoon, Friday, Ramadan
+
+The last third is counted from Maghrib to Fajr. Duha is from 20 minutes after sunrise to 15 before Dhuhr, and its reminder in the middle. Friday's hour is the last before Maghrib, as in the hadith of Jabir (Abu Dawud, an-Nasa'i); there are other opinions, so it is worded «أرجى». Imsak is a precaution of the user's choice, ten minutes at first, and its card says that eating is allowed until Fajr. Qiyam and Duha are off until asked for.
+
 ## Not verified
 
 - A review of the texts by a knowledgeable person.

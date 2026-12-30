@@ -1,7 +1,11 @@
 /// Reading the Quran in the app, and choosing between the muezzins.
 namespace azkar.app
 
-priv fn fresh() -> App { App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), 1789815600, 10800) }
+priv fn fresh() -> App {
+    let a: App = App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), 1789815600, 10800)
+    a.bundled = true
+    a
+}
 
 
 test "the mushaf opens where it was left, turns its pages and keeps marks" {

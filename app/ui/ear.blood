@@ -483,6 +483,7 @@ fn App.hear(mut a: App, msg: Msg) {
             a.ear.words = 0
             a.ear.verses = []
             a.ear.heard = false
+            a.hush()
             a.ear.live = .Starting
             a.ear.serial += 1
             a.out.push(.EarStart)

@@ -142,9 +142,27 @@ fn adhan_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
 fn remind_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     v.col("pop", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
         heading(mut v, l, "h", "بطاقات الذكر")
-        pick(mut v, l, "ظهور بطاقة ذكر", "", ["لا تظهر", "كل ١٥ د", "كل ٣٠ د", "كل ساعة"], [0, 15, 30, 60], a.s.popup_minutes, .PopupMinutes)
+        pick(mut v, l, "ظهور بطاقة ذكر", "", ["لا تظهر", "كل ٥ د", "١٠ د", "١٥ د", "٣٠ د", "ساعة"], [0, 5, 10, 15, 30, 60], a.s.popup_minutes, .PopupMinutes)
         pick(mut v, l, "مكانها", "", ["أسفل اليسار", "أسفل اليمين", "أعلى اليمين", "أعلى اليسار"], [0, 1, 2, 3], a.s.popup_corner.to_i64(), .PopupCorner)
         pick(mut v, l, "مدة بقائها", "تتوقف المدة ما دام المؤشر فوقها", ["١٠ ث", "٢٠ ث", "٤٠ ث"], [10, 20, 40], a.s.popup_seconds, .PopupSeconds)
+        flag(mut v, l, "نطق الذكر بالصوت", if a.bundled { "تظهر حينها الأذكار المسجّلة، ومنها ما سجّلته بصوتك" } else { "بتسجيلاتك: افتح الذكر واضغط «أضف صوتًا»" }, a.s.popup_voice, .PopupVoice)
+    }
+    v.col("salawat", ui.Box { gap: 4.0, style: v.style(card(l)) }) { mut v =>
+        let own: bool = a.s.salawat_own.len() > 0
+        heading(mut v, l, "h", "الصلاة على النبي ﷺ")
+        pick(mut v, l, "تذكير متكرر", if own || a.bundled { "بالصوت" } else { "بطاقة، أو بصوتك إن أضفت تسجيلًا" }, ["بلا", "كل ٥ د", "١٠ د", "١٥ د", "٣٠ د", "ساعة"], [0, 5, 10, 15, 30, 60], a.s.salawat_minutes, .SalawatMinutes)
+        if a.bundled { voice(a, l, mut v, 0, "اللهم صلِّ وسلِّم على نبينا محمد", "بصوت حمد الدريهم", !own, knob(.SalawatOurs, 1), azkar.app.OUR_SALAWAT) }
+        if own { voice(a, l, mut v, 1, a.s.salawat_own, "ملف أضفته", true, .Tick, azkar.app.OWN_SALAWAT) }
+        v.row("own", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, l, "pick", if own { "ملف آخر" } else { "إضافة ملف بصوتك mp3 أو wav" }, .Plain, .PickSalawat)
+            if own && !a.bundled { button(mut v, l, "none", "دون صوت", .Quiet, knob(.SalawatOurs, 1)) }
+        }
+    }
+    v.col("level", ui.Box { gap: 4.0, style: v.style(card(l)) }) { mut v =>
+        setting(mut v, l, "vol", "مستوى صوت الأذكار", "يسكت وقت الأذان والتلاوة وعدم الإزعاج") { mut v =>
+            stepper(mut v, l, "s", "${n(a.s.zikr_volume.to_i64())}٪", knob(.ZikrVolume, a.s.zikr_volume.to_i64() - 10), knob(.ZikrVolume, if a.s.zikr_volume > 90 { 100 } else { a.s.zikr_volume.to_i64() + 10 }), 70.0)
+        }
+        if a.s.muted { txt(mut v, "off", "كل الأصوات مكتومة الآن من إعدادات الأذان", 13.0, UI, l.soft) }
     }
     v.col("rem", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
         heading(mut v, l, "h", "التذكيرات")
@@ -152,9 +170,20 @@ fn remind_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         flag(mut v, l, "الإقامة", "", a.s.remind_iqamah, .RemindIqamah)
         flag(mut v, l, "أذكار الصباح والمساء", "", a.s.remind_azkar, .RemindAzkar)
         flag(mut v, l, "أذكار النوم", "", a.s.remind_sleep, .RemindSleep)
-        flag(mut v, l, "سورة الكهف يوم الجمعة", "", a.s.remind_kahf, .RemindKahf)
         flag(mut v, l, "صيام الغد", "الاثنين والخميس والأيام البيض وعرفة وعاشوراء", a.s.remind_fast, .RemindFast)
         flag(mut v, l, "ورد القرآن", "", a.s.remind_wird, .RemindWird)
+    }
+    v.col("night", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "النوافل")
+        flag(mut v, l, "قيام الليل", "أول الثلث الأخير، محسوبًا من المغرب إلى الفجر", a.s.remind_qiyam, .RemindQiyam)
+        flag(mut v, l, "صلاة الضحى", "في وسط وقتها، بين الشروق والظهر", a.s.remind_duha, .RemindDuha)
+    }
+    v.col("friday", ui.Box { gap: 2.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "الجمعة ورمضان")
+        flag(mut v, l, "سورة الكهف يوم الجمعة", "", a.s.remind_kahf, .RemindKahf)
+        flag(mut v, l, "الإكثار من الصلاة على النبي ﷺ", "ليلة الجمعة ويومها", a.s.remind_bless, .RemindBless)
+        flag(mut v, l, "ساعة الإجابة", "آخر ساعة قبل مغرب الجمعة", a.s.remind_hour, .RemindHour)
+        pick(mut v, l, "الإمساك في رمضان", "قبل الفجر احتياطًا، والأكل مباح حتى يطلع الفجر", ["بلا", "٥ د", "١٠ د", "١٥ د", "٢٠ د"], [0, 5, 10, 15, 20], a.s.imsak_minutes, .ImsakMinutes)
     }
     v.col("dnd", ui.Box { gap: 6.0, style: v.style(card(l)) }) { mut v =>
         heading(mut v, l, "h", "عدم الإزعاج")

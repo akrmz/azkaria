@@ -1,0 +1,156 @@
+/// Azkar read aloud by themselves: when, which recording, and what they give way to.
+namespace azkar.app
+
+
+/// What was asked to be read aloud since the last look.
+priv fn said(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    let work: Vec<Out> = std.mem.replace(mut a.out, [])
+    for o in work {
+        match o {
+            .Say { file, own } => out.push(if own { "own $file" } else { "$file" }),
+            .Stop => out.push("stop"),
+            _ => (),
+        }
+    }
+    out
+}
+
+/// Lets `secs` go by, five at a time, each reading ending within ten seconds; answers what was read.
+priv fn pass_time(mut a: App, mut now: i64, secs: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    let end: i64 = now + secs
+    let since: i64 = 0
+    while now < end {
+        now += 5
+        let _ = a.clock(now, 10800, .Here)
+        for x in said(mut a) { out.push(x.clone()) }
+        if a.hearing == SAID { since += 5; if since >= 10 { since = 0; a.update(.Host(azkar.host.SOUND_ENDED)) } }
+    }
+    out
+}
+
+test "nothing is read aloud until the user asks for it" {
+    let a: App = fresh()
+    let now: i64 = NOON
+    assert pass_time(mut a, mut now, 3600) == []
+}
+
+test "the reminder to bless the Prophet comes every five minutes, in the bundled voice or the user's own" {
+    let a: App = fresh()
+    a.update(.Set { knob: .PopupMinutes, to: 0 })
+    a.update(.Set { knob: .SalawatMinutes, to: 5 })
+    let now: i64 = NOON
+    let got: Vec<str> = pass_time(mut a, mut now, 1810)
+    assert got.len() >= 5 && got.len() <= 6
+    for x in got { assert x == "salawat" }
+    a.s.salawat_own = "mine.mp3"
+    let mine: Vec<str> = pass_time(mut a, mut now, 610)
+    assert mine.len() == 2 && mine[0] == "own salawat/mine.mp3"
+    a.update(.Set { knob: .SalawatMinutes, to: 0 })
+    assert pass_time(mut a, mut now, 1200) == []
+}
+
+test "cards that are read aloud always have a recording, and never clash with the other reminder" {
+    let a: App = fresh()
+    a.clips = ["3.mp3"]
+    a.update(.Set { knob: .PopupMinutes, to: 5 })
+    a.update(.Set { knob: .PopupVoice, to: 1 })
+    a.update(.Set { knob: .SalawatMinutes, to: 5 })
+    let now: i64 = NOON
+    let got: Vec<str> = pass_time(mut a, mut now, 3700)
+    let blessings: u64 = 0
+    let kinds: Vec<str> = []
+    for x in got { if x == "salawat" { blessings += 1 }; if !kinds.contains(x) { kinds.push(x.clone()) } }
+    // Twelve cards and about as many reminders in the hour.
+    assert got.len() >= 21 && got.len() <= 25 && blessings >= 10
+    assert kinds.len() >= 5
+}
+
+test "reading aloud gives way to the adhan, a recitation, the microphone, mute and do not disturb" {
+    for k in 0..5 {
+        let a: App = fresh()
+        a.update(.Set { knob: .PopupMinutes, to: 0 })
+        a.update(.Set { knob: .SalawatMinutes, to: 5 })
+        let now: i64 = NOON
+        let _ = a.clock(now, 10800, .Here)
+        let _ = said(mut a)
+        if k == 0 { a.engine.audio = .Playing { kind: 1 }; a.engine.audio_at = now }
+        if k == 1 { a.player.start(0) }
+        if k == 2 { a.ear.live = .On }
+        if k == 3 { a.update(.Set { knob: .Muted, to: 1 }) }
+        if k == 4 { a.update(.Dnd(60)) }
+        let _ = said(mut a)
+        assert pass_time(mut a, mut now, 700) == []
+    }
+}
+
+test "a reading ends when its card is closed or the user mutes, and not when something else plays" {
+    let a: App = fresh()
+    a.hearing = SAID
+    a.said_at = a.now
+    a.toast = .Zikr { id: 46, left: 1 }
+    a.update(.ToastClose)
+    assert a.hearing == NO_SOUND && said(mut a) == ["stop"]
+    a.update(.ToastClose)
+    assert said(mut a) == []
+    a.hearing = SAID
+    a.update(.Set { knob: .Muted, to: 1 })
+    assert a.hearing == NO_SOUND && said(mut a).contains("stop")
+}
+
+test "every bundled recording belongs to a zikr, once, and its file is there" {
+    let a: App = fresh()
+    let ids: Vec<i64> = []
+    provide { std.sys.Host } {
+        // The recordings are not in the public source.
+        let here: bool = std.sys.Fs.exists("assets/zikr") ?? false
+        for x in SPOKEN {
+            assert a.item_ix(x.0) is .Some(_) && !ids.contains(x.0)
+            ids.push(x.0)
+            if here { assert std.sys.Fs.exists("assets/zikr/${x.1}.mp3") ?? false }
+        }
+    }
+    // The whole morning has a voice, and all but five of the evening.
+    let left: Vec<i64> = []
+    for z in a.items { if z.cat < 2 && !a.has_voice(z.id) { left.push(z.id) } }
+    assert left == [10, 16, 18, 34, 36]
+}
+
+test "a card never has the words of the morning in the evening" {
+    let a: App = fresh()
+    for k: i64 in 0i64..200i64 {
+        let _ = a.clock(NOON + k * 900, 10800, .Here)
+        a.toast = .None
+        a.waiting = []
+        a.popup_zikr()
+        if a.toast is .Zikr { id, .. } && a.item_ix(id) is .Some(ix) {
+            let day: bool = a.now >= a.today.at[0] && a.now < a.today.at[3]
+            assert a.items[ix].cat != (if day { 1u8 } else { 0u8 })
+        }
+    }
+}
+
+test "without the bundled recordings the reminders are cards, and only the user's own are heard" {
+    let a: App = fresh()
+    a.bundled = false
+    assert !a.cat_voice(0) && !a.cat_voice(1)
+    a.update(.Set { knob: .PopupVoice, to: 1 })
+    a.popup_zikr()
+    assert a.toast is .Zikr { .. } && said(mut a) == []
+    a.toast = .None
+    a.update(.Set { knob: .PopupMinutes, to: 0 })
+    a.update(.Set { knob: .SalawatMinutes, to: 5 })
+    let now: i64 = NOON
+    let cards: u64 = 0
+    for _ in 0..200 {
+        now += 5
+        let _ = a.clock(now, 10800, .Here)
+        if a.toast is .Zikr { id, .. } && id == BLESSING { cards += 1; a.toast = .None }
+    }
+    assert cards == 3 && said(mut a) == []
+    a.s.salawat_own = "mine.mp3"
+    assert pass_time(mut a, mut now, 610)[0] == "own salawat/mine.mp3"
+    a.clips = ["9.mp3"]
+    assert a.cat_voice(0) && !a.cat_voice(1)
+}

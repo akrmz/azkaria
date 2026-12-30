@@ -10,7 +10,7 @@ pub const TITLE: str = "أذكاريا"
 /// Title of the reminder card's window.
 pub const CARD: str = "تذكير"
 
-pub const VERSION: str = "2.0.4"
+pub const VERSION: str = "2.0.5"
 
 /// A bundled adhan: the start of its files' names, who calls it, and where it is from.
 pub struct Voice { file: str, name: str, about: str }
@@ -28,6 +28,12 @@ pub const VOICES: [Voice; 6] = [
 pub const OUR_FAJR: u64 = 20
 pub const OWN_VOICE: u64 = 21
 pub const OWN_FAJR: u64 = 22
+pub const OUR_SALAWAT: u64 = 23
+pub const OWN_SALAWAT: u64 = 24
+/// A zikr that is read aloud by itself, not by a button.
+pub const SAID: u64 = 25
+/// A list of azkar that is read aloud.
+pub const LISTED: u64 = 26
 pub const NO_SOUND: u64 = 99
 
 priv fn voice_path(dirs: Dirs, file: str, short: bool) -> str { std.path.join(dirs.assets, "sounds/${file}_${if short { "short" } else { "full" }}.mp3") }
@@ -51,6 +57,7 @@ pub fn load(dirs: Dirs, now: i64, pc: i64) -> App needs { azkar.store.Storage, a
     a.pc_zone = pc
     a.voices = azkar.store.Storage.sounds("adhan")
     a.clips = azkar.store.Storage.sounds("zikr")
+    a.bundled = azkar.store.Storage.read_file(std.path.join(dirs.assets, "zikr/CREDITS.txt")) is .Some(_)
     a.news.tried = azkar.store.Storage.read_note("updated.txt") ?? ""
     let ears: str = azkar.store.Storage.read_note(EAR_NOTE) ?? ""
     a.ear.partly = ears == EAR_FIRST
@@ -75,6 +82,17 @@ pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Stora
     watch_news(mut a, dirs)
 }
 
+/// A short zikr: `file` is the name of a bundled recording, or a path in the user's own folder.
+priv fn say_aloud(mut a: App, dirs: Dirs, file: str, own: bool, asked: bool) needs { azkar.host.AudioPlayer } {
+    let path: str = if own { std.path.join(dirs.data, file) } else { std.path.join(dirs.assets, "zikr/$file.mp3") }
+    if !azkar.host.AudioPlayer.play(path, a.s.zikr_volume * 10, 0) {
+        a.hearing = NO_SOUND
+        // What cannot be played is left to the user to read.
+        if a.train is .Read { a.train = .Yours }
+        if asked { a.say("تعذر تشغيل هذا الملف") }
+    }
+}
+
 pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net, azkar.host.Listener } {
     let work: Vec<Out> = std.mem.replace(mut a.out, [])
     for o in work {
@@ -83,12 +101,16 @@ pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.A
             .SaveSettings => note_down(mut a, "settings.json", a.s.encode()),
             .Play { prayer, short } => play_adhan(mut a, dirs, prayer, short),
             .Listen(which) => {
+                if which == OUR_SALAWAT || which == OWN_SALAWAT {
+                    say_aloud(mut a, dirs, if which == OUR_SALAWAT { "salawat" } else { "salawat/${a.s.salawat_own}" }, which == OWN_SALAWAT, true)
+                    continue
+                }
                 let own: str = if which == OWN_FAJR { a.s.fajr.clone() } else if which == OWN_VOICE { a.s.voice.clone() } else { "" }
                 let path: str = if own.len() > 0 { std.path.join(dirs.data, "adhan/$own") } else { voice_path(dirs, if which < VOICES.len() { VOICES[which].file } else { "fajr" }, false) }
                 if !azkar.host.AudioPlayer.play(path, a.s.volume * 10, 0) { a.hearing = NO_SOUND; a.say("تعذر تشغيل هذا الملف") }
             },
             .Stop => azkar.host.AudioPlayer.stop(),
-            .Volume => azkar.host.AudioPlayer.set_volume((if a.player.sounding { a.s.recite_volume } else { a.s.volume }) * 10),
+            .Volume => azkar.host.AudioPlayer.set_volume((if a.player.sounding { a.s.recite_volume } else if a.hearing == SAID || a.hearing == LISTED { a.s.zikr_volume } else { a.s.volume }) * 10),
             .Notify { title, body } => { if a.presence is .Here { azkar.host.Notifier.notify(title, body) } },
             .Autostart(on) => { if !azkar.host.Desktop.set_autostart(on) { a.autostart = !on; a.say("تعذر تغيير التشغيل مع ويندوز") } },
             .Front => azkar.host.Desktop.front(TITLE),
@@ -99,7 +121,16 @@ pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.A
                     note_down(mut a, "settings.json", a.s.encode())
                 }
             },
-            .PlayZikr(name) => { let _ = azkar.host.AudioPlayer.play(std.path.join(dirs.data, "zikr/$name"), a.s.volume * 10, 0) },
+            .Say { file, own } => say_aloud(mut a, dirs, file, own, false),
+            .PickSalawat => {
+                if azkar.host.Desktop.pick_sound() is .Some(path) {
+                    if azkar.store.Storage.import_sound(path, "salawat", "") is .Some(name) {
+                        a.s.salawat_own = name
+                        a.changed()
+                        a.say("أضيف التسجيل، وسيُسمع في وقت التذكير")
+                    } else { a.say("تعذر نسخ الملف. الصيغ المدعومة mp3 وwav") }
+                }
+            },
             .PickZikr(id) => {
                 if azkar.host.Desktop.pick_sound() is .Some(path) {
                     if azkar.store.Storage.import_sound(path, "zikr", "$id") is .Some(_) {
