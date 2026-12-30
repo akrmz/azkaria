@@ -1,0 +1,8 @@
+Adhkar from Hisn al-Muslim, read by Hamad Al-Duraihim (حمد الدريهم).
+
+Taken from: https://archive.org/details/mp3-smart-muzakir ("Hisn Almuslim Azkar Audio Collection"), marked there as Public Domain by its uploader.
+His reading of the book is published by IslamHouse.com: https://islamhouse.com/ar/audios/263352/
+
+The recordings belong to their owners and are not covered by the MIT licence of this program. If you hold rights in them and want them changed or removed, please write at https://github.com/akrmz/azkaria/issues.
+
+Changes: only the words of each dhikr were kept (the count and the narration around them were cut), silence trimmed, one loudness, short fades. The reading itself is unchanged.

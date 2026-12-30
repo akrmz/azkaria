@@ -1,6 +1,6 @@
 Package {
     name: "azkar"
-    version: "2.0.5"
+    version: "2.0.6"
     entry: "azkar.main"
     windows: Windows {
         icon: "assets/azkar.ico"
