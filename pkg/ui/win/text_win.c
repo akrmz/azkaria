@@ -2108,7 +2108,7 @@ static uint32_t text_shape_impl(
         // AZKAR PATCH: Quranic pause marks and stacked vowels rise above the line box; let that ink
         // show. The surrounding clip (cards, scrolling areas) still applies.
         if ((tr->align & UI_RUN_TRIM_CAP) == 0u) {
-            float ink = 0.6f * (float)tr->size_milli / 16.0f;
+            float ink = 1.0f * (float)tr->size_milli / 16.0f;
             cy -= ink;
             ch += 2.0f * ink;
         }

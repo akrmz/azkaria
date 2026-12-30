@@ -54,7 +54,7 @@ pub service Storage {
     fn sounds(folder: str) -> Vec<str>
     /// Copies a sound into that folder and answers its name there: its own, or `name` with its ending.
     fn import_sound(path: str, folder: str, name: str) -> Option<str>
-    /// Deletes what was downloaded to one of the recitation folders, or to `update`.
+    /// Deletes what was downloaded to one of the recitation folders, to `update` or to `ear`, or only the file of the vowels.
     fn drop(folder: str) -> bool
     /// A file anywhere the user chose, for backups.
     fn read_file(path: str) -> Option<str>
@@ -280,12 +280,13 @@ pub layer Storage.Disk(move dir: str): Storage needs { std.sys.Fs } {
         } catch { std.sys.IoError { .. } => .None }
     }
     fn drop(folder: str) -> bool {
-        let update: bool = folder == "update"
-        if !update && (!folder.starts_with("recitations/") || folder.contains("..")) { return false }
+        if folder == "ear/vowels.onnx" { return try { std.sys.Fs.remove(std.path.join(dir, folder))?; true } catch { std.sys.IoError { .. } => false } }
+        let whole: bool = folder == "update" || folder == "ear"
+        if !whole && (!folder.starts_with("recitations/") || folder.contains("..")) { return false }
         let ok: bool = true
         let at: str = std.path.join(dir, folder)
         for e in std.sys.Fs.list(at) ?? [] {
-            if is_sound(e.name) || update { try { std.sys.Fs.remove(std.path.join(at, e.name))? } catch { std.sys.IoError { .. } => { ok = false } } }
+            if is_sound(e.name) || whole { try { std.sys.Fs.remove(std.path.join(at, e.name))? } catch { std.sys.IoError { .. } => { ok = false } } }
         }
         ok
     }

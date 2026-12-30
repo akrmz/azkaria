@@ -1,0 +1,595 @@
+/// Listening to the user: a passage said by heart, following a recitation, and finding a verse by voice.
+namespace azkar.app
+
+/// The files of the voice models, from the projects they come from, and their SHA-256. The last one hears the vowels again;
+/// without it the first two still work.
+struct Model { file: str, url: str, sha: str, bytes: u64 }
+const MODELS: [Model; 3] = [
+    Model { file: "stream.onnx", url: "https://github.com/yazinsai/tilawa/releases/download/models-v6/tilawa-v6-lite-int8-2.onnx", sha: "fa3afec750979740f4477cee9837f9fbe07290eea239e11743baddb06f19d8a0", bytes: 25730001 },
+    Model { file: "verifier.onnx", url: "https://github.com/yazinsai/tilawa/releases/download/models-v6/tilawa-v6-verifier-int8-2.onnx", sha: "292b3eb01361e3d6c43b4ab07f68770026708e74abd0f9b0a91fc95057299a2a", bytes: 13692713 },
+    Model { file: "vowels.onnx", url: "https://huggingface.co/Hisnlabs/tajweed-v2/resolve/b3b0503d32b4d9a8a0447880b4564fd3e9d69c15/onnx/model-int8.onnx", sha: "79cca1a2fc7ef81e325a3071a5f26cfec69203ef2c63177549065cdc1022c373", bytes: 23173931 },
+]
+pub const EAR_BYTES: u64 = 62596645
+pub const VOWEL_BYTES: u64 = 23173931
+/// Written when the files have arrived whole; names the models, so that another one is downloaded anew.
+const EAR_NOTE: str = "ear/ready.txt"
+const EAR_MODEL: str = "tilawa-v6-lite-int8-2 tajweed-v2"
+/// What it said before there was a file for the vowels.
+const EAR_FIRST: str = "tilawa-v6-lite-int8-2"
+
+/// What the listening is for.
+@derive(Copy, Eq) pub enum Kind { Test, Follow, Find }
+@derive(Copy, Eq) pub enum Live { Off, Starting, On, Ending }
+
+/// How much is said by heart: to the end of the page, some verses, or to the end of the surah.
+pub const SPANS: [str; 4] = ["إلى آخر الصفحة", "٥ آيات", "١٠ آيات", "إلى آخر السورة"]
+
+/// Stopped at a slip, until the word is read right.
+pub struct Halt {
+    on: bool = false
+    note: azkar.hifz.Note = azkar.hifz.Note { id: "", slip: .Wrong, at: azkar.hifz.At {} }
+    /// How often it was read again and still not right, and what was heard last.
+    tries: u64 = 0
+    said: str = ""
+    /// Where the voice was by then: from there it goes on when the user passes over it.
+    ahead: azkar.hifz.At = azkar.hifz.At {}
+    /// The reciter is heard, and not the user; and all of the verse, not the word alone.
+    reading: bool = false
+    verse: bool = false
+}
+
+pub struct Ear {
+    /// The voice model is on the computer.
+    here: bool = false
+    /// All but the file that hears the vowels again.
+    partly: bool = false
+    /// The user is being asked whether to download it.
+    asking: bool = false
+    kind: Kind = .Follow
+    live: Live = .Off
+    /// How loud it is, 0 to 100, and for how many fifths of a second nothing was heard.
+    level: i64 = 0
+    quiet: u64 = 0
+    /// The word being said.
+    now: azkar.hifz.At = azkar.hifz.At {}
+    heard: bool = false
+    /// What is read is not in the surah that is open, and is being looked for in the whole Quran.
+    away: bool = false
+    /// The verses it may be, while that is not sure.
+    maybe: Vec<u64> = []
+    /// Counts the times it was started, so that a late end does not end the next one.
+    serial: u64 = 0
+
+    /// The reader covers a passage, to be said by heart: `from` to `to`, uncovered as far as `top`.
+    cover: bool = false
+    span: u64 = 0
+    from: u64 = 0
+    to: u64 = 0
+    /// Where the passage was set to begin; `from` moves on when the recitation begins further on.
+    began: u64 = 0
+    /// The verse it seemed to be at first.
+    first: Option<u64> = .None
+    top: azkar.hifz.At = azkar.hifz.At {}
+    /// It was heard to its end, or ended by the user, and what came of it is shown.
+    over: bool = false
+    /// The helper listened to this passage.
+    listened: bool = false
+    /// Words the user had uncovered.
+    hints: u64 = 0
+    /// Found in this listening, and those of them the user has said are none.
+    notes: Vec<azkar.hifz.Note> = []
+    /// Remarks on the tajweed: they stop nothing, and are not kept.
+    remarks: Vec<azkar.hifz.Note> = []
+    waived: Vec<azkar.hifz.At> = []
+    halt: Halt = Halt {}
+    /// Told to the helper and not answered: what it says until then is about something else.
+    asked: u64 = 0
+    /// Words asked to be cut out of a recording, and not answered.
+    cuts: u64 = 0
+    /// The last word of the page is being read: the page is turned when the voice rests.
+    ending: bool = false
+    /// Counts these, so that a late turn does not turn another page.
+    ends: u64 = 0
+    /// Until when the user is told that it is right now.
+    cheer: i64 = 0
+    /// Until when the user is asked to read slower.
+    slower: i64 = 0
+    /// Following: when it began and ended, the verses heard with how far each was read, and their words.
+    since: i64 = 0
+    ended: i64 = 0
+    words: u64 = 0
+    verses: Vec<azkar.hifz.At> = []
+}
+
+/// A word of the page is still covered.
+pub fn App.hidden(a: App, at: azkar.hifz.At) -> bool { a.ear.cover && at.verse >= a.ear.from && at.verse <= a.ear.to && at.after(a.ear.top) }
+
+/// A word with something to look at again: true when it has been read right since.
+pub fn App.note_at(a: App, at: azkar.hifz.At) -> Option<bool> {
+    for n in a.ear.notes { if n.at == at || (n.slip is .Skipped && n.at.verse == at.verse && at.word >= n.at.word) { return .Some(n.mended) } }
+    .None
+}
+
+/// The user slipped at this word once, on whatever day.
+pub fn App.slipped_at(a: App, at: azkar.hifz.At) -> bool {
+    for x in a.s.slips { if x.verse == at.verse.to_i64() && (x.word == at.word.to_i64() || (x.kind == 3 && at.word.to_i64() >= x.word)) { return true } }
+    false
+}
+
+/// Tells the helper what to listen for.
+fn App.ask(mut a: App, line: str) {
+    a.ear.asked += 1
+    a.out.push(.EarTell(line.clone()))
+}
+
+/// Keeps a slip for the coming days.
+fn App.remember(mut a: App, n: azkar.hifz.Note) {
+    let kind: i64 = match n.slip { .Wrong => 0i64, .Missing => 1, .Added => 2, .Skipped => 3, .Vowel => 4, .Letter | .Tajweed => 5 }
+    let was: i64 = 0
+    for x in a.s.slips { if x.verse == n.at.verse.to_i64() && x.word == n.at.word.to_i64() { was = x.times } }
+    a.s.slips.retain { x => x.verse != n.at.verse.to_i64() || x.word != n.at.word.to_i64() }
+    a.s.slips.push(azkar.core.Slipped { verse: n.at.verse.to_i64(), word: n.at.word.to_i64(), kind, times: was + 1, day: a.day, said: n.said.clone() })
+    if !a.s.review.contains(n.at.verse.to_i64()) { a.s.review.push(n.at.verse.to_i64()) }
+    a.s = a.s.clean()
+    a.out.push(.SaveSettings)
+}
+
+/// It was none: one time less, and forgotten when it was the only one.
+fn App.forget(mut a: App, n: azkar.hifz.Note) {
+    let v: i64 = n.at.verse.to_i64()
+    let w: i64 = n.at.word.to_i64()
+    let left: Vec<azkar.core.Slipped> = []
+    for x in a.s.slips { if x.verse == v && x.word == w { if x.times > 1 { left.push(azkar.core.Slipped { times: x.times - 1, ..x.clone() }) } } else { left.push(x.clone()) } }
+    a.s.slips = left
+    let more: bool = false
+    for x in a.s.slips { if x.verse == v { more = true } }
+    if !more { a.s.review.retain { x => x != v } }
+    a.out.push(.SaveSettings)
+}
+
+/// The helper waits for the word of the slip, from the beginning of its verse.
+fn App.wait_for_it(mut a: App) {
+    if a.ear.live is .Off || !a.ear.halt.on || !a.ear.halt.reading { return }
+    a.ear.halt.reading = false
+    a.ask_for_it()
+}
+priv fn App.ask_for_it(mut a: App) {
+    let heart: bool = a.ear.kind is .Test
+    let at: azkar.hifz.At = a.ear.halt.note.at
+    let p: (u64, u64) = azkar.quran.place(at.verse)
+    let t: (u64, u64) = if heart { azkar.quran.place(a.ear.to) } else { (114, 6) }
+    a.ask("fix ${p.0} ${p.1} ${at.word} ${t.0} ${t.1} ${if heart { "test" } else { "read" }}")
+}
+
+/// Stops the reading at a slip.
+fn App.stop_at(mut a: App, n: azkar.hifz.Note) {
+    let ahead: azkar.hifz.At = if a.ear.now.after(n.at) { a.ear.now } else { n.at }
+    if a.ear.cover && n.at.after(a.ear.top) { a.ear.top = n.at }
+    a.ear.halt = Halt { on: true, note: n.clone(), said: n.said.clone(), ahead }
+    a.ear.cheer = 0
+    a.ear.heard = false
+    a.go_along(n.at)
+    a.ask_for_it()
+    if a.s.prompt { a.read_right(false) }
+}
+
+/// The reciter reads the word, or all of its verse, and the microphone waits.
+fn App.read_right(mut a: App, verse: bool) {
+    if !a.ear.halt.on || a.ear.halt.reading { return }
+    let n: azkar.hifz.Note = a.ear.halt.note.clone()
+    let whole: bool = verse || n.slip is .Skipped
+    a.ear.halt.reading = true
+    a.ear.halt.verse = whole
+    a.ask("hold")
+    a.player.start(n.at.verse)
+    a.player.once = true
+    a.player.intro = false
+    // A word that was left out, or had something before it, is heard joined to the one before.
+    if !whole { a.player.part = .Some((if n.at.word > 1 && (n.slip is .Missing || n.slip is .Added) { n.at.word - 1 } else { n.at.word }, n.at.word)) }
+    a.out.push(.Recite)
+}
+
+/// Goes on without waiting; `none` when the user says that it was no slip.
+fn App.pass(mut a: App, none: bool) {
+    if !a.ear.halt.on { return }
+    let note: azkar.hifz.Note = a.ear.halt.note.clone()
+    let from: u64 = if note.slip is .Skipped { a.ear.halt.ahead.verse } else { note.at.verse }
+    a.ear.halt = Halt {}
+    if a.player.once { a.stop_reciting() }
+    if none {
+        a.ear.waived.push(note.at)
+        if note.slip is .Tajweed { a.ear.remarks.retain { x => x.at != note.at } } else {
+            a.ear.notes.retain { x => x.at != note.at }
+            a.forget(note)
+        }
+    }
+    if !(a.ear.live is .On) { return }
+    let p: (u64, u64) = azkar.quran.place(from)
+    if a.ear.kind is .Test {
+        let t: (u64, u64) = azkar.quran.place(a.ear.to)
+        a.ask("test ${p.0} ${p.1} ${t.0} ${t.1}")
+    } else { a.ask("read ${p.0} ${p.1} ${p.0} ${p.1}") }
+}
+
+/// Follows what is read, most likely from the open page. Another surah is followed once it is clearly the one that is read.
+fn App.along(a: App) -> str {
+    let r: (u64, u64) = azkar.quran.on_page(a.s.leaf)
+    let last: (u64, u64) = azkar.quran.place(r.1 - 1)
+    // A verse that was chosen, or a surah that was opened, is what is read.
+    let one: u64 = a.verse ?? a.leaf_from
+    if one > r.0 && one < r.1 { let p: (u64, u64) = azkar.quran.place(one); return "read ${p.0} ${p.1} ${p.0} ${if last.0 == p.0 { last.1 } else { azkar.content.SURAHS[p.0 - 1].ayat.to_u64() }}" }
+    let p: (u64, u64) = azkar.quran.place(r.0)
+    "read ${p.0} ${p.1} ${last.0} ${last.1}"
+}
+
+/// The user has gone to another place while being followed: that is where the reading is heard from.
+fn App.led(mut a: App, verse: Option<u64>) {
+    if !(a.ear.live is .On) || !(a.ear.kind is .Follow) { return }
+    a.ear.halt = Halt {}
+    if a.player.once { a.stop_reciting() }
+    a.ear.heard = false
+    a.ear.away = false
+    if verse is .Some(ix) { let p: (u64, u64) = azkar.quran.place(ix); a.ask("read ${p.0} ${p.1} ${p.0} ${p.1}") } else { a.ask(a.along()) }
+}
+
+/// Covers the passage that begins at a verse.
+fn App.cover(mut a: App, from: u64) {
+    let p: (u64, u64) = azkar.quran.place(from)
+    let end: u64 = from + azkar.content.SURAHS[p.0 - 1].ayat.to_u64() - p.1
+    let to: u64 = match a.ear.span { 0 => azkar.quran.on_page(azkar.quran.page_of(from)).1 - 1, 1 => from + 4, 2 => from + 9, _ => end }
+    a.ear.cover = true
+    a.ear.from = from
+    a.ear.began = from
+    a.ear.first = .None
+    a.ear.to = if to > end && a.ear.span > 0 { end } else { to }
+    a.ear.top = azkar.hifz.At { verse: from, word: 0 }
+    a.ear.over = false
+    a.ear.listened = false
+    a.ear.hints = 0
+    a.ear.notes = []
+    a.ear.remarks = []
+    a.ear.waived = []
+    a.ear.heard = false
+    a.verse = .None
+    if a.s.leaf != azkar.quran.page_of(from) { a.turn_to(azkar.quran.page_of(from)) }
+}
+
+/// The user has gone to another page while a passage is covered: that one is said instead.
+fn App.cover_here(mut a: App) {
+    if !a.ear.cover || !(a.ear.live is .Off) { return }
+    let r: (u64, u64) = azkar.quran.on_page(a.s.leaf)
+    if r.0 > a.ear.to || r.1 <= a.ear.from || a.leaf_from > r.0 { a.cover(a.leaf_from) }
+}
+
+/// Ends the listening at once, whatever it was for.
+fn App.deafen(mut a: App) {
+    if !(a.ear.live is .Off) { a.out.push(.EarStop) }
+    a.ear.live = .Off
+    a.ear.level = 0
+    a.ear.quiet = 0
+    a.ear.maybe = []
+    a.ear.asked = 0
+    a.ear.away = false
+    a.ear.cuts = 0
+    a.ear.ending = false
+    if a.ear.halt.on { a.ear.halt = Halt {}; if a.player.once { a.stop_reciting() } }
+}
+
+/// The passage was said to its last word.
+pub fn App.whole(a: App) -> bool { a.ear.top.verse == a.ear.to && a.ear.top.word >= azkar.hifz.count(a.book, a.ear.to) }
+
+/// Out of the covered page, and back to reading.
+fn App.uncover(mut a: App) {
+    if a.ear.kind is .Test { a.deafen() }
+    a.ear.cover = false
+    a.ear.over = false
+    a.ear.notes = []
+    a.ear.remarks = []
+    a.ear.waived = []
+}
+
+/// The passage is over. Verses with something to look at again are kept, and those said well are let go of.
+fn App.settle(mut a: App) {
+    a.ear.over = true
+    if a.ear.listened {
+        // A verse with words uncovered by hand was not said by heart, so it stays on the list.
+        for i in a.ear.from..(if a.ear.heard && a.ear.hints == 0 { a.ear.top.verse + 1 } else { a.ear.from }) {
+            // The verse where it stopped counts only when all of it was said.
+            if i == a.ear.top.verse && a.ear.top.word < azkar.hifz.count(a.book, i) { break }
+            a.s.review.retain { x => x != i.to_i64() }
+            let slipped: bool = false
+            for n in a.ear.notes { if n.at.verse == i { slipped = true } }
+            if !slipped { a.s.slips.retain { x => x.verse != i.to_i64() } }
+        }
+        for n in a.ear.notes { if !a.s.review.contains(n.at.verse.to_i64()) { a.s.review.push(n.at.verse.to_i64()) } }
+        a.s = a.s.clean()
+        a.out.push(.SaveSettings)
+    }
+}
+
+/// The words and verses that were read; one read twice counts once.
+fn App.count(mut a: App, at: azkar.hifz.At) {
+    for i in 0..a.ear.verses.len() {
+        if a.ear.verses[i].verse != at.verse { continue }
+        if at.word > a.ear.verses[i].word { a.ear.words += at.word - a.ear.verses[i].word; a.ear.verses[i].word = at.word }
+        return
+    }
+    a.ear.verses.push(at)
+    // Whoever begins inside a verse did not read what is before.
+    a.ear.words += if at.word > 8 { 1 } else { at.word }
+}
+
+/// Shows where the voice is, on whatever page that is.
+fn App.go_along(mut a: App, at: azkar.hifz.At) {
+    let moved: bool = !a.ear.heard || at.verse != a.ear.now.verse
+    a.ear.now = at
+    a.ear.heard = true
+    if !(a.page is .Mushaf) { return }
+    let page: i64 = azkar.quran.page_of(at.verse)
+    if a.s.leaf != page { a.turn_to(page) }
+    if moved { a.reveal += 1 }
+    a.near_end(at)
+}
+
+/// Whoever reads from the page cannot go on before it is turned: at its last word it is turned as soon as the voice rests,
+/// and after a while in any case.
+fn App.near_end(mut a: App, at: azkar.hifz.At) {
+    a.ear.ending = false
+    let last: u64 = azkar.quran.on_page(a.s.leaf).1 - 1
+    if at.verse != last || a.s.leaf >= azkar.quran.PAGES || a.ear.halt.on || (a.ear.kind is .Test && last >= a.ear.to) { return }
+    let words: u64 = azkar.hifz.count(a.book, last)
+    if at.word + 1 < words || words == 0 { return }
+    a.ear.ending = true
+    a.ear.ends += 1
+    if at.word >= words { a.later.push((2800, .TurnOn(a.ear.ends))) }
+}
+fn App.turn_on(mut a: App) {
+    if !a.ear.ending { return }
+    a.ear.ending = false
+    if a.ear.live is .On && !a.ear.halt.on && a.page is .Mushaf && azkar.quran.page_of(a.ear.now.verse) == a.s.leaf { a.turn_to(a.s.leaf + 1) }
+}
+
+fn App.said(mut a: App, line: azkar.hifz.Line) {
+    if a.ear.live is .Off { return }
+    match line {
+        .Ready => {
+            a.ear.live = .On
+            a.ear.asked = 0
+            a.out.push(.EarTell("care ${a.s.care}"))
+            let f: (u64, u64) = azkar.quran.place(a.ear.from)
+            let t: (u64, u64) = azkar.quran.place(a.ear.to)
+            a.ask(match a.ear.kind { .Test => "test ${f.0} ${f.1} ${t.0} ${t.1}", .Follow => a.along(), .Find => "find" })
+        },
+        .Begun => { if a.ear.asked > 0 { a.ear.asked -= 1 } },
+        .Other => (),
+        .Ended => {
+            let heart: bool = a.ear.kind is .Test
+            a.deafen()
+            if heart { a.settle() } else { a.ear.over = a.ear.kind is .Follow && a.ear.words > 0; a.ear.ended = a.now }
+        },
+        .Level(n) => {
+            a.ear.level = n
+            a.ear.quiet = if n < 14 { a.ear.quiet + 1 } else { 0 }
+            // The last word may not have been caught: then a longer rest tells.
+            if a.ear.ending && a.ear.quiet >= (if a.ear.now.word >= azkar.hifz.count(a.book, a.ear.now.verse) { 2 } else { 12 }) { a.turn_on() }
+        },
+        .Heard { sure, at } => {
+            if at.len() == 0 || a.ear.asked > 0 { return }
+            match a.ear.kind {
+                .Find => {
+                    if sure { a.deafen(); a.update(.Verse(at[0].verse)); return }
+                    a.ear.maybe = []
+                    for x in at { if !a.ear.maybe.contains(x.verse) { a.ear.maybe.push(x.verse) } }
+                },
+                .Follow => { if sure { a.ear.away = false; a.count(at[0]); a.go_along(at[0]) } },
+                .Test => {
+                    let x: azkar.hifz.At = at[0]
+                    if !a.ear.cover || x.verse < a.ear.began || x.verse > a.ear.to { return }
+                    // A few words go by before it is sure where they are from.
+                    if !sure { if !a.ear.heard && at.len() == 1 && a.ear.first is .None { a.ear.first = .Some(x.verse) }; return }
+                    // Whoever begins further on is heard from there, and what comes before it is not judged.
+                    if !a.ear.heard && x.verse > a.ear.from {
+                        let first: u64 = a.ear.first ?? x.verse
+                        a.ear.from = if first <= x.verse && x.verse - first < 3 { first } else { x.verse }
+                    }
+                    a.go_along(x)
+                    if !x.after(a.ear.top) { return }
+                    a.ear.top = x
+                    // A little time to judge the last words, then it ends by itself.
+                    if a.whole() { a.later.push((2500, .HushIf(a.ear.serial))) }
+                },
+            }
+        },
+        .Slip { note, stand } => {
+            if a.ear.asked > 0 || stand is .Maybe || a.ear.kind is .Find || a.ear.waived.contains(note.at) { return }
+            if a.ear.kind is .Test && (note.at.verse < a.ear.from || note.at.verse > a.ear.to) { return }
+            if a.ear.kind is .Follow && a.s.at_slip == 2 { return }
+            if note.slip is .Tajweed {
+                if !(a.s.tajweed || a.s.care == 2) || !(stand is .Firm) { return }
+                for n in a.ear.remarks { if n.at == note.at && n.said == note.said { return } }
+                a.ear.remarks.push(note.clone())
+                // Judged most strictly, it is a reason to stop: the word is heard from the reciter and said again.
+                if a.s.care == 2 && a.s.at_slip == 0 && a.ear.live is .On && !a.ear.halt.on { a.stop_at(note) }
+                return
+            }
+            if stand is .Gone {
+                // The user put it right without being told.
+                for n in a.ear.notes { if n.id == note.id { a.forget(n.clone()); break } }
+                a.ear.notes.retain { n => n.id != note.id }
+                return
+            }
+            // Heard again after it was mended, or told a second time.
+            for n in a.ear.notes { if n.id == note.id { return } }
+            a.ear.notes.retain { n => n.at != note.at }
+            a.ear.notes.push(note.clone())
+            a.remember(note)
+            if a.s.at_slip == 0 && a.ear.live is .On && !a.ear.halt.on { a.stop_at(note) }
+        },
+        .Mended => {
+            if a.ear.asked > 0 || !a.ear.halt.on { return }
+            let at: azkar.hifz.At = a.ear.halt.note.at
+            for i in 0..a.ear.notes.len() { if a.ear.notes[i].at == at { a.ear.notes[i].mended = true } }
+            for i in 0..a.ear.remarks.len() { if a.ear.halt.note.slip is .Tajweed && a.ear.remarks[i].at == at { a.ear.remarks[i].mended = true } }
+            a.ear.halt = Halt {}
+            a.ear.cheer = a.now + 5
+            a.near_end(at)
+        },
+        .StillWrong(said) => {
+            if a.ear.asked > 0 || !a.ear.halt.on { return }
+            a.ear.halt.tries += 1
+            if said.len() > 0 { a.ear.halt.said = said.clone() }
+            if a.s.prompt { a.read_right(false) }
+        },
+        // `perform` plays it.
+        .Cut(done) => {
+            if a.ear.cuts > 0 { a.ear.cuts -= 1 }
+            if a.ear.cuts > 0 || !a.ear.halt.reading || !a.player.on || a.player.sounding || !(a.player.part is .Some(_)) { return }
+            // The word was not found in the recording: the whole verse, then.
+            if !done { a.player.part = .None; a.ear.halt.verse = true }
+            a.out.push(if done { Out.PlayPart } else { Out.Recite })
+        },
+        .WentOn => { if a.ear.asked == 0 { a.ear.halt = Halt {} } },
+        .Away => { if a.ear.asked == 0 && a.ear.kind is .Follow && !a.ear.halt.on { a.ear.away = true } },
+        .TooFast => { if a.ear.asked == 0 && !a.ear.halt.on { a.ear.slower = a.now + 9 } },
+        .Trouble(what) => {
+            let heart: bool = a.ear.kind is .Test && a.ear.heard
+            a.deafen()
+            if heart { a.settle() }
+            a.say(if what == "mic none" { "لم نجد ميكروفونًا. صِل واحدًا ثم حاول مرة أخرى" }
+                else if what.starts_with("mic") { "تعذر فتح الميكروفون. اسمح للبرامج باستخدامه من إعدادات الخصوصية في ويندوز" }
+                else { "تعذر التعرّف على التلاوة. احذف ملف التعرّف من صفحة التلاوات ثم نزّله من جديد" })
+        },
+    }
+}
+
+fn App.hear(mut a: App, msg: Msg) {
+    match msg {
+        .Listen(kind) => {
+            a.ear.kind = kind
+            if !a.ear.here { a.ear.asking = true; return }
+            if a.engine.audio is .Playing(_) { a.say("يُرفع الأذان الآن. ابدأ بعده"); return }
+            a.deafen()
+            // The microphone would hear the reciter.
+            a.stop_reciting()
+            if a.hearing != NO_SOUND { a.hearing = NO_SOUND; a.out.push(.Stop) }
+            if a.book.verses.len() == 0 { a.out.push(.OpenBook) }
+            if kind is .Test {
+                if !a.ear.cover || a.ear.over || a.ear.hints > 0 { a.cover(if a.ear.cover { a.ear.from } else { a.verse ?? a.leaf_from }) }
+                a.ear.listened = true
+            } else { a.uncover() }
+            a.ear.kind = kind
+            a.ear.cheer = 0
+            a.ear.since = a.now
+            a.ear.words = 0
+            a.ear.verses = []
+            a.ear.heard = false
+            a.ear.live = .Starting
+            a.ear.serial += 1
+            a.out.push(.EarStart)
+        },
+        .Hush => {
+            if a.player.once { a.stop_reciting() }
+            a.ear.halt = Halt {}
+            if a.ear.live is .On && (a.ear.kind is .Test || (a.ear.kind is .Follow && a.ear.words > 0)) { a.ear.live = .Ending; a.ear.asked = 0; a.out.push(.EarTell("stop")) } else if !(a.ear.live is .Ending) { a.deafen() }
+        },
+        .HushIf(n) => { if n == a.ear.serial { a.hear(.Hush) } },
+        .Cover(on) => {
+            a.ear.asking = false
+            if !on { a.uncover(); return }
+            if a.s.tafsir { a.s.tafsir = false }
+            a.deafen()
+            a.stop_reciting()
+            a.cover(a.verse ?? a.leaf_from)
+        },
+        .Span(i) => { if i < SPANS.len() && a.ear.live is .Off { a.ear.span = i; a.cover(a.ear.from) } },
+        .Again => { a.deafen(); a.cover(a.ear.began) },
+        .Onward => {
+            let from: u64 = a.ear.to + 1
+            if from < azkar.quran.VERSES { a.deafen(); a.cover(from) }
+        },
+        .Hint(verse) => {
+            if !a.ear.cover || a.ear.over || a.ear.live is .Ending || a.book.verses.len() == 0 { return }
+            if verse is .Some(ix) {
+                // All that comes before it is uncovered with it.
+                if ix < a.ear.from || ix > a.ear.to { return }
+                let all: azkar.hifz.At = azkar.hifz.At { verse: ix, word: azkar.hifz.count(a.book, ix) }
+                if all.after(a.ear.top) { a.ear.top = all }
+            } else { a.ear.top = azkar.hifz.next(a.book, a.ear.top) }
+            a.ear.hints += 1
+            let page: i64 = azkar.quran.page_of(a.ear.top.verse)
+            if a.s.leaf != page { a.turn_to(page) }
+            if a.ear.live is .Off && a.whole() { a.settle() }
+        },
+        .Show(ix) => { a.open_at(ix) },
+        .RightReading => a.read_right(false),
+        .RightVerse => a.read_right(true),
+        .TurnOn(n) => { if n == a.ear.ends { a.turn_on() } },
+        .Pass => a.pass(false),
+        .NoSlip => a.pass(true),
+        .GetEar => { a.ear.asking = !a.ear.here; a.out.push(.GetEar) },
+        .AskEar(on) => { a.ear.asking = on },
+        .DropEar => { a.deafen(); a.ear.here = false; a.ear.partly = false; a.out.push(.DropEar) },
+        .Reviewed(ix) => { a.s.review.retain { x => x != ix.to_i64() }; a.s.slips.retain { x => x.verse != ix.to_i64() }; a.out.push(.SaveSettings) },
+        .TestVerse(ix) => { a.update(.Verse(ix)); a.ear.span = 1; a.hear(.Cover(true)) },
+        _ => (),
+    }
+}
+
+/// What is still to be downloaded.
+pub fn App.ear_bytes(a: App) -> u64 { if a.ear.here { VOWEL_BYTES } else { EAR_BYTES } }
+
+/// This file is on the disk as it should be.
+priv fn arrived(m: Model, dirs: Dirs) -> bool needs { azkar.host.Net } { azkar.host.Net.digest(std.path.join(dirs.data, "ear/${m.file}")) == m.sha }
+
+/// What the files on the disk are good for is noted for the next time, too.
+priv fn ear_ready(mut a: App, all: bool) needs { azkar.store.Storage } {
+    note_down(mut a, EAR_NOTE, if all { EAR_MODEL } else { EAR_FIRST })
+    a.ear.here = true
+    a.ear.partly = !all
+    a.ear.asking = false
+}
+
+/// The voice model has arrived, or did not.
+priv fn ear_fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.Net } {
+    let whole: bool = arrived(MODELS[2], dirs)
+    // A file that is not what it should be is never kept for the helper to open.
+    if !whole { let _ = azkar.store.Storage.drop("ear/vowels.onnx") }
+    if !(a.got.state is .Done) { if a.got.state is .Failed { a.say(trouble(a.got.trouble)) }; return }
+    if !arrived(MODELS[0], dirs) || !arrived(MODELS[1], dirs) {
+        let _ = azkar.store.Storage.drop("ear")
+        a.ear.here = false
+        a.ear.partly = false
+        a.say("وصل ملف التعرّف ناقصًا أو تالفًا، فحُذف. حاول مرة أخرى")
+        return
+    }
+    let more: bool = a.ear.here
+    ear_ready(mut a, whole)
+    a.say(if !whole { "وصل ملف التشكيل ناقصًا أو تالفًا، فحُذف. حاول مرة أخرى" }
+        else if more { "صار تصحيح التشكيل أدقّ من القراءة القادمة" }
+        else { "صار التعرّف على التلاوة جاهزًا، ويعمل من الآن دون إنترنت" })
+}
+
+/// The parts of `perform` that belong to listening.
+fn perform_ear(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, azkar.host.Net, azkar.host.Listener } {
+    match o {
+        .EarStart => {
+            if !azkar.host.Listener.start(std.path.join(dirs.assets, "ear"), std.path.join(dirs.data, "ear")) {
+                a.ear.live = .Off
+                a.say("تعذر تشغيل التعرّف على التلاوة. تأكد من بقاء مجلد assets كاملًا بجانب البرنامج")
+            }
+        },
+        .EarTell(line) => azkar.host.Listener.tell(line),
+        .EarStop => azkar.host.Listener.stop(),
+        .EarHeard => { for l in azkar.host.Listener.hear().lines() { a.said(azkar.hifz.read(l)) } },
+        .GetEar => {
+            if !(a.job is .None) { a.say("انتظر حتى ينتهي التنزيل الجاري"); return }
+            let list: str = ""
+            // What is there already is not downloaded again.
+            for m in MODELS { if !arrived(m, dirs) { list.push("${m.url}\t!${dirs.data}/ear/${m.file}\n") } }
+            if list == "" { ear_ready(mut a, true); return }
+            if azkar.host.Net.fetch(list) { a.job = .Ear; a.got = azkar.host.Net.state() } else { a.say(trouble(.Connection)) }
+        },
+        .DropEar => { if !azkar.store.Storage.drop("ear") { a.say("تعذر حذف بعض الملفات، فقد تكون مفتوحة") } },
+        _ => (),
+    }
+}

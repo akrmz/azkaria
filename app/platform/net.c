@@ -21,8 +21,8 @@ void az_net_wake(void);                      // win32.c: tells the UI thread to 
 enum { IDLE, RUNNING, DONE, FAILED, CANCELLED };
 enum { E_NONE, E_CONNECTION, E_ANSWER, E_DISK };
 
-// Where a list may point. GitHub answers a release's download with a redirect to its own storage.
-static const wchar_t *const kHosts[] = { L"everyayah.com", L"api.github.com", L"github.com" };
+// Where a list may point. GitHub and Hugging Face answer a download with a redirect to their own storage.
+static const wchar_t *const kHosts[] = { L"everyayah.com", L"api.github.com", L"github.com", L"huggingface.co" };
 
 static struct {
     HANDLE thread, stop;

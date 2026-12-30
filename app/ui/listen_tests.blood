@@ -16,7 +16,10 @@ layer Web: azkar.host.Net needs { Seen, std.sys.Fs } {
         azkar.host.Fetch { state: .Running, done: 2, total: 5 }
     }
     fn cancel() { Seen.add("cancel") }
-    fn digest(path: str) -> str { if std.sys.Fs.exists(path) ?? false { "aa00000000000000000000000000000000000000000000000000000000000000" } else { "" } }
+    fn digest(path: str) -> str {
+        for m in MODELS { if path.ends_with(m.file) && (std.sys.Fs.exists(path) ?? false) && (Seen.lines().contains("whole") || (m.file != "vowels.onnx" && Seen.lines().contains("first two"))) { return m.sha.clone() } }
+        if std.sys.Fs.exists(path) ?? false { "aa00000000000000000000000000000000000000000000000000000000000000" } else { "" }
+    }
 }
 
 /// Plays only what is on the disk.
@@ -56,7 +59,7 @@ priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "a surah that is not here is downloaded and recited as it arrives; the adhan has the right of way" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
         let a: App = load(at(), NOON, 10800)
         a.s.updates = false
         let r: str = "$D/recitations/Alafasy_64kbps"
@@ -93,7 +96,7 @@ test "a surah that is not here is downloaded and recited as it arrives; the adha
 }
 
 test "without the internet the user is told, and nothing goes on waiting" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
         let a: App = load(at(), NOON, 10800)
         a.s.updates = false
         a.update(.GetSurah(0)); a.update(.GetSurah(1)); a.update(.Recite(0))
@@ -105,7 +108,7 @@ test "without the internet the user is told, and nothing goes on waiting" {
 }
 
 test "surahs on the disk are known, queued ones wait their turn, and one can be deleted" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
         let a: App = load(at(), NOON, 10800)
         a.s.updates = false
         for i in 1..4 { put("$D/recitations/Alafasy_64kbps/108/10800$i.mp3")? }
@@ -175,7 +178,7 @@ test "a completed zikr gives way to the next, at the next bead or by itself, and
 }
 
 test "a new version is found, checked, and put in place only when nobody is disturbed, and once" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(D.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
         let a: App = load(at(), NOON, 10800)
         a.main_open = true
         beat(mut a, at(), NOON + 1, 10800)

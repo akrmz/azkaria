@@ -38,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Proc
         defer azkar.host.Win32.close()
         let old: str = old_data()
         if old.len() > 0 { let _ = azkar.host.Win32.adopt(std.bytes.of_str(old), std.bytes.of_str(dirs.data)) }
-        provide { azkar.host.AudioPlayer.Win32, azkar.host.Notifier.Win32, azkar.host.Desktop.Win32, azkar.host.Net.Win32, azkar.store.Storage.Disk(dirs.data.clone()), ui.WindowHost } {
+        provide { azkar.host.AudioPlayer.Win32, azkar.host.Notifier.Win32, azkar.host.Desktop.Win32, azkar.host.Net.Win32, azkar.host.Listener.Win32, azkar.store.Storage.Disk(dirs.data.clone()), ui.WindowHost } {
             azkar.view.run(dirs, hidden)
             0
         }

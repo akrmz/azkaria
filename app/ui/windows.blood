@@ -72,7 +72,7 @@ priv fn seconds() -> (i64, i64) needs { std.sys.Clock } {
 }
 
 /// Runs until the user quits.
-pub fn run(dirs: azkar.app.Dirs, hidden: bool) needs { ui.WindowHost, std.sys.Clock, azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+pub fn run(dirs: azkar.app.Dirs, hidden: bool) needs { ui.WindowHost, std.sys.Clock, azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net, azkar.host.Listener } {
     let r: ui.app.Runner<Win, Ev> = ui.app.Runner.open<Win, Ev>()
     defer r.close()
     r.set_quit_policy(.Explicit)
@@ -107,5 +107,6 @@ pub fn run(dirs: azkar.app.Dirs, hidden: bool) needs { ui.WindowHost, std.sys.Cl
         if new_menu != menu { azkar.host.Desktop.set_menu(new_menu); menu = new_menu }
     }
     azkar.host.AudioPlayer.stop()
+    azkar.host.Listener.stop()
     azkar.app.flush(mut t.a)
 }

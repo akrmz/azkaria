@@ -1,4 +1,4 @@
-// The Windows-specific code of the app, but for the downloads in net.c: tray icon and menu, presence,
+// The Windows-specific code of the app, but for the downloads in net.c and the listening helper in ear_host.c: tray icon and menu, presence,
 // sound, start with Windows, one instance. Everything runs on the UI thread. Commands are queued
 // here and collected by az_poll(); nothing calls back into Blood.
 #ifndef UNICODE
@@ -21,9 +21,10 @@
 
 #define AZ_TRAY (WM_APP + 40u)
 #define AZ_NET (WM_APP + 41u)
+#define AZ_EAR (WM_APP + 42u)
 #define AZ_FADE 7u
 #define UI_WAKE (WM_APP + 1u)            // pkg/ui's own wake message
-enum { CMD_SHOW = 1, CMD_TICK = 2, CMD_SOUND_ENDED = 3, CMD_END_SESSION = 4, CMD_PILL = 5, CMD_FETCHED = 6, CMD_QUIT = 7, CMD_MENU = 100 };
+enum { CMD_SHOW = 1, CMD_TICK = 2, CMD_SOUND_ENDED = 3, CMD_END_SESSION = 4, CMD_PILL = 5, CMD_FETCHED = 6, CMD_QUIT = 7, CMD_HEARD = 8, CMD_MENU = 100 };
 
 static const wchar_t kClass[] = L"Azkaria.Tray";
 static const wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -163,6 +164,9 @@ uint32_t az_hold(uint32_t on) {
 // Called by the download worker; the window's own thread does the rest.
 void az_net_wake(void) { HWND h = az.hwnd; if (h) PostMessageW(h, AZ_NET, 0, 0); }
 void az_net_close(void);
+// Called by the thread that reads what the listening helper says.
+void az_ear_wake(void) { HWND h = az.hwnd; if (h) PostMessageW(h, AZ_EAR, 0, 0); }
+void az_ear_stop(void);
 
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == az.show && msg) { push(CMD_SHOW); return 0; }
@@ -177,6 +181,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             }
             return 0;
         case AZ_NET: push(CMD_FETCHED); return 0;
+        case AZ_EAR: push(CMD_HEARD); return 0;
         case WM_TIMER:
             if (w == AZ_FADE) {
                 int next = az.level + az.step;
@@ -254,6 +259,7 @@ uint32_t az_open(void) {
 }
 
 void az_close(void) {
+    az_ear_stop();
     az_net_close();
     az_stop();
     NOTIFYICONDATAW d = tray_data();

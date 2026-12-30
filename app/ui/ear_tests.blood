@@ -1,0 +1,447 @@
+/// Saying a passage by heart, following along and finding by voice, against the lines the helper would send.
+namespace azkar.app
+
+const EARS: str = "/data"
+priv fn ears_at() -> Dirs { Dirs { assets: "/app", data: EARS.clone() } }
+
+/// Yasin 1 to 12 and the verse before it are on page 440.
+priv fn reading() -> App needs { std.sys.Fs } {
+    let a: App = App.start(azkar.core.Settings {}.clean(), azkar.engine.Fired {}, azkar.store.builtin(), 1789815600, 10800)
+    a.book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", "")
+    a.ear.here = true
+    a.update(.Leaf(440))
+    a
+}
+priv fn App.hears(mut a: App, lines: str) {
+    for l in lines.lines() {
+        a.said(azkar.hifz.read(l))
+        if l == "ready" { a.said(.Begun) }
+    }
+}
+priv fn yasin(n: u64) -> u64 { azkar.quran.verse(36, n) ?? 0 }
+
+test "a passage said by heart is uncovered word by word, and what was left out is kept for review" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Set { knob: .AtSlip, to: 1 })
+        a.update(.Verse(yasin(1)))
+        a.s.review = [yasin(2).to_i64(), 9]
+        a.update(.Cover(true))
+        a.update(.Span(1))
+        assert a.ear.cover && a.ear.from == yasin(1) && a.ear.to == yasin(5)
+        assert a.hidden(azkar.hifz.At { verse: yasin(1), word: 1 }) && !a.hidden(azkar.hifz.At { verse: yasin(6), word: 1 }) && !a.hidden(azkar.hifz.At { verse: yasin(1) - 1, word: 1 })
+        a.update(.Listen(.Test))
+        a.hears("ready\nlevel 40\nat locked 900 36 1 1\nat locked 900 36 2 2")
+        assert a.ear.live is .On && a.hidden(azkar.hifz.At { verse: yasin(2), word: 3 }) && !a.hidden(azkar.hifz.At { verse: yasin(2), word: 2 })
+        // Outside the passage, unsure or taken back: nothing changes.
+        a.hears("at locked 900 2 5 1\nat ambiguous 500 36 4 1 37 1 1\nnote confirmed wrong_word 36 2 2 n1\nnote resolved wrong_word 36 2 2 n1\nnote uncertain wrong_word 36 2 1 n2")
+        assert a.ear.top == azkar.hifz.At { verse: yasin(2), word: 2 } && a.ear.notes.len() == 0
+        a.hears("at locked 900 36 4 1\nnote confirmed skipped_passage 36 3 1 n3\nat locked 900 36 5 3")
+        assert a.whole() && a.note_at(azkar.hifz.At { verse: yasin(3), word: 2 }) is .Some(_)
+        a.hears("ended")
+        assert a.ear.over && a.ear.live is .Off && a.s.review == [9, yasin(3).to_i64()]
+        // Said again without a slip, it leaves the list.
+        a.update(.Again)
+        a.update(.Listen(.Test))
+        a.hears("ready\nat locked 900 36 1 1\nat locked 900 36 5 3\nended")
+        assert a.ear.notes.len() == 0 && a.s.review == [9]
+        a.update(.Onward)
+        assert a.ear.from == yasin(6) && !a.ear.over
+        a.update(.Cover(false))
+        assert !a.ear.cover && !a.hidden(azkar.hifz.At { verse: yasin(6), word: 1 })
+    }
+}
+
+test "who begins further on is judged from there, and nothing heard is not praised" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.s.review = [yasin(1).to_i64() - 1, yasin(4).to_i64()]
+        a.update(.Cover(true))
+        assert a.ear.from == yasin(1) - 1
+        a.update(.Listen(.Test))
+        a.hears("ready\nat acquiring 900 36 1 1\nat locked 900 36 2 1\nat locked 900 36 4 1")
+        assert a.ear.from == yasin(1)
+        a.hears("ended")
+        // The verse before was not said, and the fourth not to its end.
+        assert a.s.review.len() == 2 && !a.whole()
+        a.update(.Again)
+        assert a.ear.from == yasin(1) - 1
+        a.update(.Listen(.Test))
+        a.hears("ready\nended")
+        assert a.ear.over && !a.ear.heard && a.s.review.len() == 2
+    }
+}
+
+test "words are uncovered by hand too, without a microphone, and do not count as remembered" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.ear.here = false
+        a.s.review = [yasin(1).to_i64()]
+        a.update(.Verse(yasin(1)))
+        a.update(.Cover(true))
+        a.update(.Hint(.None))
+        assert !a.hidden(azkar.hifz.At { verse: yasin(1), word: 1 }) && a.hidden(azkar.hifz.At { verse: yasin(2), word: 1 })
+        a.update(.Hint(.Some(yasin(4))))
+        assert !a.hidden(azkar.hifz.At { verse: yasin(4), word: 1 }) && a.hidden(azkar.hifz.At { verse: yasin(5), word: 1 })
+        a.update(.Hint(.Some(a.ear.to)))
+        assert a.ear.over && a.s.review == [yasin(1).to_i64()]
+        // Listening needs the file: the user is asked first.
+        a.update(.Listen(.Test))
+        assert a.ear.asking && a.ear.live is .Off
+        // Another page is covered in its turn, and leaving the reader ends it.
+        a.update(.AskEar(false))
+        a.update(.Turn(1))
+        assert a.ear.cover && a.ear.from == azkar.quran.on_page(441).0
+        a.update(.Go(.Home))
+        assert !a.ear.cover
+    }
+}
+
+test "following turns the page, finding opens the verse, and both give way to the adhan and to a reciter" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 12 5\nat locked 900 36 13 1")
+        assert a.s.leaf == 441 && a.ear.now.verse == yasin(13)
+        a.update(.Recite(yasin(13)))
+        assert a.ear.live is .Off
+        // A line that was on its way is passed over.
+        a.hears("at locked 900 2 5 1")
+        assert a.s.leaf == 441
+        a.update(.Go(.Quran))
+        a.update(.Listen(.Find))
+        assert !a.player.on
+        a.hears("ready\nat ambiguous 300 55 13 1 55 16 1 55 13 2")
+        assert a.ear.maybe.len() == 2 && a.page is .Quran
+        a.hears("at locked 900 55 16 1")
+        assert a.page is .Mushaf && a.verse == azkar.quran.verse(55, 16) && a.ear.live is .Off
+        a.update(.Listen(.Follow))
+        a.hears("error mic none")
+        assert a.ear.live is .Off && a.notice.contains("ميكروفون")
+        // An end meant for an earlier listening does not end this one.
+        a.update(.Listen(.Follow))
+        a.hears("ready")
+        a.update(.HushIf(a.ear.serial - 1))
+        assert a.ear.live is .On
+        a.update(.Hush)
+        assert a.ear.live is .Off
+    }
+}
+
+priv fn App.told(a: App) -> str { let last: str = ""; for o in a.out { if o is .EarTell(t) { last = t.clone() } }; last }
+
+test "a slip while reading stops it, and it goes on by itself when the word is read right" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 1 1\nat locked 900 36 2 1\nat locked 900 36 2 2")
+        // Suspected is not told; standing is.
+        a.hears("note suspected wrong_word 36 2 2 n1 الرَّحِيم")
+        assert !a.ear.halt.on && a.ear.notes.len() == 0
+        a.hears("at locked 900 36 3 1\nnote standing wrong_word 36 2 2 n1 الرَّحِيم")
+        let word: azkar.hifz.At = azkar.hifz.At { verse: yasin(2), word: 2 }
+        assert a.ear.halt.on && a.ear.halt.said == "الرَّحِيم" && a.ear.now == word && a.note_at(word) == Option.Some(false)
+        assert a.told() == "fix 36 2 2 114 6 read"
+        assert a.s.slips.len() == 1 && a.s.review == [yasin(2).to_i64()]
+        // Until the helper has answered, it speaks of what was before.
+        a.hears("at locked 900 36 3 2\nmended")
+        assert a.ear.halt.on && a.ear.now == word
+        a.hears("begun\nat locked 900 36 2 1\nagain الرَّحِيم")
+        assert a.ear.halt.on && a.ear.halt.tries == 1
+        a.hears("mended\nat locked 900 36 3 1")
+        assert !a.ear.halt.on && a.note_at(word) == Option.Some(true) && a.ear.now.verse == yasin(3) && a.ear.cheer > a.now
+        // The same slip again counts twice.
+        a.hears("note confirmed wrong_word 36 2 2 n5 -")
+        assert a.s.slips.len() == 1 && a.s.slips[0].times == 2
+        a.hears("begun")
+        a.update(.Pass)
+        assert !a.ear.halt.on && a.ear.live is .On && a.told() == "read 36 2 36 2"
+        a.hears("begun\nat locked 900 36 4 1\nnote standing omitted_word 36 4 2 n6 -\nbegun")
+        // It was none: nothing is kept of it, and it is not told again.
+        a.update(.NoSlip)
+        assert a.s.slips.len() == 1 && a.ear.notes.len() == 1
+        a.hears("begun\nnote standing omitted_word 36 4 2 n7 -")
+        assert !a.ear.halt.on
+        a.update(.Hush)
+        assert a.ear.live is .Ending
+        a.hears("ended")
+        assert a.ear.over && a.ear.words == 5 && a.ear.verses.len() == 4
+        a.update(.Cover(false))
+        assert !a.ear.over && a.slipped_at(word)
+        // Said by heart without a slip, it is forgotten.
+        a.update(.Verse(yasin(1)))
+        a.update(.Cover(true)); a.update(.Span(1))
+        a.update(.Listen(.Test))
+        a.hears("ready\nat locked 900 36 1 1\nat locked 900 36 5 3\nended")
+        assert a.s.slips.len() == 0 && a.s.review.len() == 0
+    }
+}
+
+test "a slip can be only marked, or not looked for, and one put right in time is no slip" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Set { knob: .AtSlip, to: 1 })
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 2 2\nnote standing wrong_word 36 2 2 n1 -\nnote confirmed wrong_word 36 2 2 n1 -\nnote standing omitted_word 36 4 2 n2 -")
+        assert !a.ear.halt.on && a.ear.notes.len() == 2 && a.s.slips[0].times == 1
+        a.hears("note resolved omitted_word 36 4 2 n2 -")
+        assert a.ear.notes.len() == 1 && a.s.slips.len() == 1
+        a.update(.Set { knob: .AtSlip, to: 2 })
+        a.hears("note standing wrong_word 36 5 1 n3 -")
+        assert a.ear.notes.len() == 1
+    }
+}
+
+test "the reciter reads the verse of the slip, and then the user is heard again" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 2 2\nnote standing skipped_passage 36 3 1 n1 -\nbegun")
+        a.update(.RightReading)
+        assert a.player.on && a.player.once && a.player.verse == yasin(3) && !a.player.intro && a.ear.halt.reading && a.told() == "hold" && a.ear.live is .On
+        a.recited()
+        assert !a.player.on && !a.ear.halt.reading && a.ear.halt.on && a.told() == "fix 36 3 1 114 6 read"
+        // Stopped by hand, or ended with the listening.
+        a.update(.RightReading)
+        a.update(.ReciteStop)
+        assert !a.ear.halt.reading && a.ear.halt.on
+        a.update(.RightReading)
+        a.update(.Hush)
+        assert !a.player.on && !a.ear.halt.on
+    }
+}
+
+test "choosing a surah while being followed goes there, and stays" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 2 1")
+        a.update(.Surah(54))
+        assert a.s.leaf == azkar.quran.page_of(azkar.quran.verse(55, 1) ?? 0) && a.told() == "read 55 1 55 1"
+        a.hears("at locked 900 36 2 2\nnote standing wrong_word 36 2 2 n1 -")
+        assert a.s.leaf == azkar.quran.page_of(azkar.quran.verse(55, 1) ?? 0) && !a.ear.halt.on
+        a.hears("begun\nat locked 900 55 2 1")
+        assert a.ear.now.verse == (azkar.quran.verse(55, 2) ?? 0)
+        a.update(.Turn(1))
+        assert a.told().starts_with("read 55 ")
+    }
+}
+
+test "a reading is heard from the open page, and followed into any other surah that is read" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready")
+        // The page begins with the end of Fatir, and Yasin follows.
+        assert a.told() == "read 35 45 36 12"
+        a.hears("at locked 1000 36 2 1")
+        a.hears("away")
+        assert a.ear.away && a.s.leaf == 440 && a.ear.now.verse == yasin(2)
+        // Back in it by itself.
+        a.hears("at locked 1000 36 3 1")
+        assert !a.ear.away
+        a.hears("away")
+        a.hears("at acquiring 900 55 16 1\nat locked 1000 55 16 1")
+        assert !a.ear.away && a.ear.now.verse == (azkar.quran.verse(55, 16) ?? 0)
+        assert a.s.leaf == azkar.quran.page_of(a.ear.now.verse)
+        // So too when a word is waited for, and the user goes on to something else.
+        a.hears("note standing wrong_word 55 16 1 n1 -")
+        assert a.ear.halt.on
+        a.hears("begun\nonward\nat locked 1000 67 1 2")
+        assert !a.ear.halt.on && a.ear.now.verse == (azkar.quran.verse(67, 1) ?? 0)
+        a.update(.Hush); a.hears("ended")
+        // A surah that was opened, or a verse that was chosen, is the one that is read.
+        a.update(.Surah(112))
+        a.update(.Listen(.Follow)); a.hears("ready")
+        assert a.told() == "read 113 1 113 5"
+        a.update(.Go(.Quran))
+        a.update(.Listen(.Find)); a.hears("ready")
+        assert a.told() == "find"
+        // While a passage is said by heart, or a word is waited for, it is not asked.
+        a.update(.Leaf(440)); a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 1000 36 2 2\nnote standing wrong_word 36 2 2 n1 -\nbegun\naway")
+        assert a.ear.halt.on && !a.ear.away
+    }
+}
+
+test "the voice model counts only when its files arrived whole" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(EARS.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
+        let a: App = load(ears_at(), 1789815600, 10800)
+        a.s.updates = false
+        assert !a.ear.here
+        a.update(.Go(.Quran))
+        a.update(.Listen(.Find))
+        assert a.ear.asking
+        for sound in [false, true] {
+            a.update(.GetEar); perform(mut a, ears_at())
+            assert a.job == Job.Ear
+            std.sys.Fs.make_dir_all("$EARS/ear")?
+            for m in MODELS { std.sys.Fs.write_atomic("$EARS/ear/${m.file}", std.bytes.of_str("x"))? }
+            if sound { Seen.add("whole") }
+            Seen.add("net done")
+            a.update(.Host(azkar.host.FETCHED)); perform(mut a, ears_at())
+            assert a.job is .None && a.ear.here == sound
+            assert (std.sys.Fs.exists("$EARS/ear/stream.onnx") ?? false) == sound
+        }
+        assert load(ears_at(), 1789815700, 10800).ear.here
+        a.update(.DropEar); perform(mut a, ears_at())
+        assert !a.ear.here && !load(ears_at(), 1789815800, 10800).ear.here
+    }
+}
+
+test "whoever has the first two files is offered the one for the vowels, and keeps reading without it" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(EARS.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
+        std.sys.Fs.make_dir_all("$EARS/ear")?
+        for m in MODELS { if m.file != "vowels.onnx" { std.sys.Fs.write_atomic("$EARS/ear/${m.file}", std.bytes.of_str("x"))? } }
+        std.sys.Fs.write_atomic("$EARS/$EAR_NOTE", std.bytes.of_str(EAR_FIRST))?
+        let a: App = load(ears_at(), 1789815600, 10800)
+        a.s.updates = false
+        assert a.ear.here && a.ear.partly && a.ear_bytes() == VOWEL_BYTES
+        // Left from a download that was cut off, and never checked.
+        std.sys.Fs.write_atomic("$EARS/ear/vowels.onnx", std.bytes.of_str("x"))?
+        let c: App = load(ears_at(), 1789815600, 10800)
+        assert c.ear.partly && !(std.sys.Fs.exists("$EARS/ear/vowels.onnx") ?? true)
+        // It does not arrive, or not whole: what there was goes on working.
+        for whole in [false, true] {
+            if whole { Seen.add("whole") } else { Seen.add("first two") }
+            a.update(.GetEar); perform(mut a, ears_at())
+            assert !a.ear.asking && a.job == Job.Ear
+            let asked: u64 = 0
+            for s in Seen.lines() { if s.starts_with("fetch https://huggingface.co") && s.ends_with("+1") { asked += 1 } }
+            assert asked == if whole { 2 } else { 1 }
+            std.sys.Fs.write_atomic("$EARS/ear/vowels.onnx", std.bytes.of_str("x"))?
+            Seen.add("net done")
+            a.update(.Host(azkar.host.FETCHED)); perform(mut a, ears_at())
+            assert a.job is .None && a.ear.here && a.ear.partly != whole
+            assert (std.sys.Fs.exists("$EARS/ear/vowels.onnx") ?? false) == whole
+            assert std.sys.Fs.exists("$EARS/ear/stream.onnx") ?? false
+        }
+        let b: App = load(ears_at(), 1789815700, 10800)
+        assert b.ear.here && !b.ear.partly
+    }
+}
+
+test "reading too fast for the vowels is said for a while, and not while a word is waited for" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 1000 36 2 2\nfast")
+        assert a.ear.slower > a.now
+        a.ear.slower = 0
+        a.hears("note standing wrong_word 36 2 2 n1 -\nbegun\nfast")
+        assert a.ear.halt.on && a.ear.slower == 0
+    }
+}
+
+test "at the last word of a page it is turned once the voice rests, and not while a word is waited for" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.s.prompt = false
+        a.update(.Listen(.Follow))
+        let last: u64 = azkar.quran.on_page(440).1 - 1
+        let p: (u64, u64) = azkar.quran.place(last)
+        let n: u64 = azkar.hifz.count(a.book, last)
+        a.hears("ready\nat locked 900 36 ${p.1} ${n - 2}\nlevel 0\nlevel 0\nlevel 0\nlevel 0")
+        assert a.s.leaf == 440 && !a.ear.ending
+        a.hears("at locked 900 36 ${p.1} $n\nlevel 40\nlevel 5\nlevel 40\nlevel 4")
+        assert a.s.leaf == 440
+        a.hears("level 4")
+        assert a.s.leaf == 441 && a.ear.now.verse == last
+        // The voice goes on there, and the late turn does nothing.
+        a.hears("at locked 900 36 ${p.1 + 1} 1")
+        a.update(.TurnOn(a.ear.ends))
+        assert a.s.leaf == 441
+        // In a noisy room it is turned after a while.
+        a.hears("at locked 900 36 ${p.1} $n\nlevel 40\nlevel 40\nlevel 40")
+        assert a.s.leaf == 440
+        a.update(.TurnOn(a.ear.ends - 1))
+        assert a.s.leaf == 440
+        a.update(.TurnOn(a.ear.ends))
+        assert a.s.leaf == 441
+        // A slip in the last word brings its page back, and it is turned when the word is right.
+        a.hears("note standing vowel 36 ${p.1} $n v1 x\nbegun\nlevel 0\nlevel 0\nlevel 0")
+        assert a.s.leaf == 440 && a.ear.halt.on
+        a.hears("mended\nlevel 0\nlevel 0")
+        assert a.s.leaf == 441
+        // The last word was not caught: a longer rest tells.
+        a.hears("at locked 900 36 ${p.1} ${n - 1}\nlevel 0\nlevel 0\nlevel 0")
+        assert a.s.leaf == 440
+        for i in 0..10 { a.hears("level 0") }
+        assert a.s.leaf == 441
+    }
+}
+
+test "at a slip the reciter reads the word alone, again after every try, until it is right" {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(EARS.clone()), Seen.Memory(), Web, Disc, Board, Setup, azkar.host.Listener.Silent } {
+        let a: App = load(ears_at(), 1789815600, 10800)
+        a.s.updates = false; a.s.prompt = true; a.ear.here = true
+        std.sys.Fs.make_dir_all("$EARS/recitations/Alafasy_64kbps/036")?
+        std.sys.Fs.write_atomic("$EARS/recitations/Alafasy_64kbps/036/036002.mp3", std.bytes.of_str("x"))?
+        a.update(.Listen(.Follow)); a.out = []; a.ear.live = .Starting
+        a.hears("ready\nat locked 900 36 2 1\nnote standing wrong_word 36 2 2 n1 -")
+        assert a.ear.halt.reading && !a.ear.halt.verse && a.told() == "hold" && a.player.part == Option.Some((2u64, 2u64))
+        perform(mut a, ears_at()); a.said(.Begun); a.said(.Begun)
+        assert a.ear.cuts == 1 && !a.player.sounding
+        a.hears("cut done")
+        assert a.ear.cuts == 0
+        perform(mut a, ears_at())
+        assert a.player.sounding
+        a.recited()
+        assert !a.ear.halt.reading && !a.player.on && a.told() == "fix 36 2 2 114 6 read"
+        a.out = []
+        a.hears("begun\nagain x")
+        assert a.ear.halt.reading && a.ear.halt.tries == 1
+        // It cannot be cut out: the whole verse.
+        perform(mut a, ears_at()); a.said(.Begun)
+        a.hears("cut none")
+        assert a.ear.halt.verse && a.player.part is .None
+        a.update(.ReciteStop); a.out = []
+        // A late answer plays nothing.
+        a.hears("cut done")
+        assert a.out.len() == 0
+        a.hears("begun\nmended")
+        assert !a.ear.halt.on
+        // What was left out is heard with the word before it, and a verse that was left out is heard whole.
+        a.hears("note standing omitted_word 36 2 2 n2 -")
+        assert a.player.part == Option.Some((1u64, 2u64))
+        a.update(.NoSlip); a.said(.Begun); a.said(.Begun); a.said(.Begun)
+        a.hears("note standing skipped_passage 36 3 1 n3 -")
+        assert a.ear.halt.verse && a.player.part is .None
+    }
+}
+
+test "another vowel stops the reading and is kept, and a remark on the tajweed does neither" {
+    provide { std.sys.Host } {
+        let a = reading()
+        a.update(.Listen(.Follow))
+        a.hears("ready\nat locked 900 36 2 1\nnote standing madd 36 1 1 t1 -\nnote standing madd 36 1 1 t2 -\nnote standing ghunna 36 1 1 t3 -")
+        assert a.ear.remarks.len() == 2 && a.ear.notes.len() == 0 && !a.ear.halt.on && a.s.review.len() == 0
+        a.hears("note standing vowel 36 2 2 v1 الحَكَمِ")
+        assert a.ear.halt.on && a.ear.halt.note.slip == .Vowel && a.ear.halt.said == "الحَكَمِ"
+        assert a.s.slips.len() == 1 && a.s.slips[0].kind == 4 && a.s.clean().slips.len() == 1
+        // Read again with the same vowel, then right.
+        a.said(.Begun)
+        a.hears("again الحَكَمِ")
+        assert a.ear.halt.on && a.ear.halt.tries == 1
+        a.hears("mended")
+        assert !a.ear.halt.on && a.ear.notes[0].mended
+        a.hears("note standing letter 36 3 1 l1 x")
+        assert a.ear.halt.note.slip == .Letter
+        // Judged most strictly, a remark stops the reading once, and is nothing to keep.
+        a.update(.Set { knob: .Care, to: 2 })
+        assert a.told() == "care 2"
+        a.update(.Listen(.Follow))
+        let kept: u64 = a.s.slips.len()
+        a.hears("ready\nat locked 900 36 2 1\nnote standing madd 36 2 2 t1 -")
+        assert a.ear.halt.on && a.ear.halt.note.slip == .Tajweed && a.s.slips.len() == kept
+        a.hears("begun\nmended\nnote standing madd 36 2 2 t2 -")
+        assert !a.ear.halt.on && a.ear.remarks.len() == 1 && a.ear.remarks[0].mended
+        a.hears("note standing ghunna 36 3 1 t3 -")
+        a.update(.NoSlip)
+        assert !a.ear.halt.on && a.ear.remarks.len() == 1 && a.s.slips.len() == kept
+        a.update(.Set { knob: .Tajweed, to: 0 }); a.update(.Set { knob: .Care, to: 1 })
+        a.update(.Listen(.Follow))
+        a.hears("ready\nnote standing madd 36 1 1 t1 -")
+        assert a.ear.remarks.len() == 0
+    }
+}

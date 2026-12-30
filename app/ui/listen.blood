@@ -2,7 +2,7 @@
 namespace azkar.app
 
 /// What the downloader is busy with.
-@derive(Copy, Eq) pub enum Job { None, Surah { reciter: u64, surah: u64 }, Check, Update }
+@derive(Copy, Eq) pub enum Job { None, Surah { reciter: u64, surah: u64 }, Check, Update, Ear }
 
 /// The surah (from 0) being recited.
 pub fn App.reciting(a: App) -> Option<u64> { if a.player.on { .Some(azkar.quran.place(a.player.verse).0 - 1) } else { .None } }
@@ -12,6 +12,8 @@ fn App.recite(mut a: App, ix: u64) {
     if ix >= azkar.quran.VERSES { return }
     if a.engine.audio is .Playing(_) { a.say("يُرفع الأذان الآن. ابدأ التلاوة بعده"); return }
     a.hearing = NO_SOUND
+    a.uncover()
+    a.deafen()
     a.player.start(ix)
     a.follow()
     a.out.push(.Recite)
@@ -30,7 +32,7 @@ fn App.recited(mut a: App) {
     if a.player.next(a.s.repeat, a.s.after_surah) {
         if a.player.verse != was { a.follow() }
         a.out.push(.Recite)
-    } else { a.say("انتهت التلاوة") }
+    } else if a.player.once { a.stop_reciting(); a.wait_for_it() } else { a.say("انتهت التلاوة") }
 }
 
 /// Another sound takes the place of the recitation, which can be gone on with later.
@@ -58,7 +60,7 @@ fn App.listen(mut a: App, msg: Msg) {
                 a.out.push(if a.player.sounding { Out.Hold(false) } else { Out.Recite })
             }
         },
-        .ReciteStop => a.stop_reciting(),
+        .ReciteStop => { a.stop_reciting(); a.wait_for_it() },
         .ReciteStep(by) => {
             let to: i64 = a.player.verse.to_i64() + by
             if a.player.on && to >= 0 && to < azkar.quran.VERSES.to_i64() { a.recite(to.to_u64()) }
@@ -81,7 +83,7 @@ fn App.listen(mut a: App, msg: Msg) {
         },
         .StopGet => {
             a.queue = []
-            if a.job is .Surah { .. } { a.out.push(.CancelFetch) }
+            if a.job is .Surah { .. } | .Ear { a.out.push(.CancelFetch) }
             if a.player.waiting { a.stop_reciting() }
         },
         .DropSurah(s) => {
@@ -111,11 +113,19 @@ pub fn trouble(t: azkar.host.Trouble) -> str {
 }
 
 /// Plays what the player is at, or sees to it that it is downloaded.
-priv fn play_verse(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net } {
+priv fn play_verse(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Listener } {
     if !a.player.on || a.player.paused || a.player.sounding { return }
     let r: u64 = a.s.reciter
     let file: str = if a.player.intro { azkar.recite.basmala(r) } else { azkar.recite.file(r, a.player.verse) }
-    if azkar.host.AudioPlayer.play(std.path.join(dirs.data, file), a.s.recite_volume * 10, 0) {
+    if a.player.part is .Some(w) {
+        let at: (u64, u64) = azkar.quran.place(a.player.verse)
+        if azkar.store.Storage.sounds(azkar.recite.folder(r, at.0 - 1)).contains(file[file.len() - 10..file.len()].clone()) {
+            a.player.waiting = false
+            a.ear.cuts += 1
+            azkar.host.Listener.tell("cut ${at.0} ${at.1} ${w.0} ${w.1}\t${std.path.join(dirs.data, file)}\t${std.path.join(dirs.data, azkar.recite.PART)}")
+            return
+        }
+    } else if azkar.host.AudioPlayer.play(std.path.join(dirs.data, file), a.s.recite_volume * 10, 0) {
         a.player.sounding = true
         a.player.waiting = false
         return
@@ -128,6 +138,13 @@ priv fn play_verse(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.ho
     a.queue.insert(0, s) ?? ()
     a.say("تُنزَّل سورة ${azkar.content.SURAHS[s].name} بصوت ${azkar.recite.RECITERS[r].name}، نحو ${azkar.recite.size(azkar.recite.megabytes(r, s))}، وتبدأ التلاوة فور وصول أول آية")
     next_job(mut a, dirs)
+}
+
+/// Plays the words that were cut out; when they cannot be played, the whole verse.
+priv fn play_part(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Listener } {
+    if !a.player.on || a.player.sounding { return }
+    a.player.sounding = azkar.host.AudioPlayer.play(std.path.join(dirs.data, azkar.recite.PART), a.s.recite_volume * 10, 0)
+    if !a.player.sounding { a.player.part = .None; a.ear.halt.verse = true; play_verse(mut a, dirs) }
 }
 
 priv fn next_job(mut a: App, dirs: Dirs) needs { azkar.host.Net } {
@@ -158,7 +175,7 @@ priv fn see_have(mut a: App) needs { azkar.store.Storage } {
 }
 
 /// The downloader has something to tell.
-priv fn fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop } {
+priv fn fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop, azkar.host.Listener } {
     a.got = azkar.host.Net.state()
     let job: Job = a.job
     let over: bool = !(a.got.state is .Running)
@@ -169,6 +186,7 @@ priv fn fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.
             if a.got.state is .Failed { a.queue = []; a.say(trouble(a.got.trouble)) }
         },
         .Check | .Update => { if over { news(mut a, dirs, job) } },
+        .Ear => { if over { ear_fetched(mut a, dirs) } },
         .None => (),
     }
     if a.player.waiting {
@@ -179,9 +197,10 @@ priv fn fetched(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.
 }
 
 /// The parts of `perform` that belong to reciting and downloading.
-fn perform_listen(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop } {
+fn perform_listen(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Net, azkar.host.Desktop, azkar.host.Listener } {
     match o {
         .Recite => play_verse(mut a, dirs),
+        .PlayPart => play_part(mut a, dirs),
         .Hold(on) => { if !azkar.host.AudioPlayer.hold(on) && !on { a.player.sounding = false; play_verse(mut a, dirs) } },
         .Have => see_have(mut a),
         .NextJob => next_job(mut a, dirs),
@@ -193,4 +212,6 @@ fn perform_listen(mut a: App, dirs: Dirs, o: Out) needs { azkar.store.Storage, a
         },
         _ => (),
     }
+    // The right reading could not be heard: the user is listened to again.
+    if !a.player.on { a.wait_for_it() }
 }

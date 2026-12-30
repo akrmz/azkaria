@@ -2,6 +2,10 @@
 /// means defaults, and `clean` pulls any out-of-range value back before it is used.
 namespace azkar.core
 
+/// A word that was once said wrong: `kind` as the listening names it (0 another word, 1 not said, 2 something
+/// added before it, 3 its verse left out), how often, the last day, and what was heard in its place.
+@derive(std.Json, Eq) pub struct Slipped { verse: i64 = 0, word: i64 = 0, kind: i64 = 0, times: i64 = 1, day: i64 = 0, said: str = "" }
+
 @derive(std.Json, Eq) pub struct Settings {
     place_name: str = "القاهرة"
     lat: f64 = 30.0444
@@ -59,6 +63,18 @@ namespace azkar.core
     tafsir: bool = false
     /// Marked pages of the mushaf.
     bookmarks: Vec<i64> = []
+    /// Verses to look at again after saying them by heart, from 0.
+    review: Vec<i64> = []
+    /// Where the user slipped, the latest last.
+    slips: Vec<Slipped> = []
+    /// At a slip: 0 stop until it is read right, 1 mark it and go on, 2 only follow.
+    at_slip: u64 = 0
+    /// How strictly the reading is judged: 0 words only, 1 the vowels and clear letters too, 2 the tajweed too.
+    care: u64 = 1
+    /// The reciter reads the word at a slip.
+    prompt: bool = false
+    /// Remarks on the tajweed are shown when the reading is over.
+    tajweed: bool = true
     /// Which reciter, how loud, how many times each verse, and what comes after a surah.
     reciter: u64 = 4
     recite_volume: u64 = 80
@@ -97,6 +113,24 @@ priv fn pages_of(v: Vec<i64>) -> Vec<i64> {
     out
 }
 
+/// Verses in order, each once.
+priv fn verses_of(v: Vec<i64>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for x in v { if x >= 0 && x < 6236 && !out.contains(x) && out.len() < 300 { out.push(x) } }
+    out.sort()
+    out
+}
+
+/// At most the last 400, inside the Quran.
+priv fn slips_of(v: Vec<Slipped>) -> Vec<Slipped> {
+    let out: Vec<Slipped> = []
+    for i in (if v.len() > 400 { v.len() - 400 } else { 0 })..v.len() {
+        let x: view Slipped = v[i]
+        if x.verse >= 0 && x.verse < 6236 && x.word >= 0 && x.word < 300 && x.kind >= 0 && x.kind <= 5 { out.push(Slipped { verse: x.verse, word: x.word, kind: x.kind, times: clamp(x.times, 1, 9999), day: x.day, said: if x.said.len() > 200 { "" } else { x.said.clone() } }) }
+    }
+    out
+}
+
 /// The settings with every value inside its allowed range.
 pub fn Settings.clean(s: Settings) -> Settings {
     let here: bool = Place.parse(s.lat, s.lon) is .Some(_)
@@ -124,6 +158,10 @@ pub fn Settings.clean(s: Settings) -> Settings {
         font_step: at_most(s.font_step, 5, 2),
         leaf: clamp(s.leaf, 0, 604),
         bookmarks: pages_of(s.bookmarks),
+        review: verses_of(s.review),
+        slips: slips_of(s.slips),
+        at_slip: at_most(s.at_slip, 2, 0),
+        care: at_most(s.care, 2, 1),
         reciter: at_most(s.reciter, azkar.recite.RECITERS.len() - 1, 4),
         recite_volume: at_most(s.recite_volume, 100, 80),
         repeat: if s.repeat < 1 || s.repeat > 10 { 1 } else { s.repeat },
@@ -166,7 +204,7 @@ test "the bells of older versions become the adhan" {
 }
 
 test "hostile values are pulled into range" {
-    let s: Settings = Settings { lat: 500.0, method: 77, volume: 9000, popup_minutes: 1, voice: "..\\..\\x.mp3", offsets: [900], muezzin: 40, leaf: 9999, bookmarks: [700, 5, 5, -1, 2], ..Settings {} }.clean()
+    let s: Settings = Settings { lat: 500.0, method: 77, volume: 9000, popup_minutes: 1, voice: "..\\..\\x.mp3", offsets: [900], muezzin: 40, leaf: 9999, bookmarks: [700, 5, 5, -1, 2], review: [6236, 7, -1, 0, 7], ..Settings {} }.clean()
     assert s.lat == 30.0444 && s.method == 0 && s.volume == 80 && s.popup_minutes == 5 && s.voice == "" && s.offsets == [60, 0, 0, 0, 0, 0]
-    assert s.muezzin == 0 && s.leaf == 604 && s.bookmarks == [2, 5]
+    assert s.muezzin == 0 && s.leaf == 604 && s.bookmarks == [2, 5] && s.review == [0, 7]
 }

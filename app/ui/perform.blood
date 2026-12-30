@@ -10,7 +10,7 @@ pub const TITLE: str = "أذكاريا"
 /// Title of the reminder card's window.
 pub const CARD: str = "تذكير"
 
-pub const VERSION: str = "2.0.3"
+pub const VERSION: str = "2.0.4"
 
 /// A bundled adhan: the start of its files' names, who calls it, and where it is from.
 pub struct Voice { file: str, name: str, about: str }
@@ -52,12 +52,17 @@ pub fn load(dirs: Dirs, now: i64, pc: i64) -> App needs { azkar.store.Storage, a
     a.voices = azkar.store.Storage.sounds("adhan")
     a.clips = azkar.store.Storage.sounds("zikr")
     a.news.tried = azkar.store.Storage.read_note("updated.txt") ?? ""
+    let ears: str = azkar.store.Storage.read_note(EAR_NOTE) ?? ""
+    a.ear.partly = ears == EAR_FIRST
+    a.ear.here = a.ear.partly || ears == EAR_MODEL
+    // Closed in the middle of the download: what was not checked is not used.
+    if a.ear.partly { let _ = azkar.store.Storage.drop("ear/vowels.onnx") }
     if broken { a.save_failed = true; a.say("تعذر فتح قاعدة البيانات، ولن يُحفظ التقدم الآن") }
     a
 }
 
 /// One look at the clock: what is due happens, and what is waiting to be saved is saved.
-pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net, azkar.host.Listener } {
     let zone: i64 = shown_zone(a.city_zone, now, pc)
     a.pc_zone = pc
     if azkar.core.div_floor(now + zone, DAY) != a.day { flush(mut a) }
@@ -70,7 +75,7 @@ pub fn beat(mut a: App, dirs: Dirs, now: i64, pc: i64) needs { azkar.store.Stora
     watch_news(mut a, dirs)
 }
 
-pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net } {
+pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.AudioPlayer, azkar.host.Notifier, azkar.host.Desktop, azkar.host.Net, azkar.host.Listener } {
     let work: Vec<Out> = std.mem.replace(mut a.out, [])
     for o in work {
         match o {
@@ -135,10 +140,13 @@ pub fn perform(mut a: App, dirs: Dirs) needs { azkar.store.Storage, azkar.host.A
                 }
             },
             .Restore => { if azkar.host.Desktop.pick_backup(false) is .Some(path) { restore(mut a, path) } },
+            .EarStart | .EarTell(_) | .EarStop | .EarHeard | .GetEar | .DropEar => perform_ear(mut a, dirs, o),
             .Check | .Update | .Site(_) => perform_update(mut a, dirs, o),
-            .Recite | .Hold(_) | .Have | .NextJob | .CancelFetch | .Fetched | .Drop(_) => perform_listen(mut a, dirs, o),
+            .Recite | .PlayPart | .Hold(_) | .Have | .NextJob | .CancelFetch | .Fetched | .Drop(_) => perform_listen(mut a, dirs, o),
         }
     }
+    // What was heard may ask for more, which must not wait for the next second.
+    if a.out.len() > 0 && !(a.ear.live is .Off) { perform(mut a, dirs) }
     if a.pending.len() > 0 && a.now >= a.save_at { flush(mut a) }
 }
 

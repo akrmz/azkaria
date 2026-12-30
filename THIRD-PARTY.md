@@ -11,6 +11,9 @@ The [LICENSE](LICENSE) covers the program's own code. These keep their own terms
 | Amiri, IBM Plex Sans Arabic | `assets/fonts` | SIL OFL 1.1, beside the fonts |
 | Blood UI library, with changes marked `AZKAR PATCH` | `pkg/ui` | MIT: [pkg/ui/LICENSE](pkg/ui/LICENSE) |
 | DirectX headers | `pkg/ui/win` | MIT: `pkg/ui/win/DirectX-Headers.LICENSE` |
+| Tilawa 3.1.0, which recognises a recitation | `tools/ear/tilawa` | MIT; its data and Quran text (Tanzil Uthmani, CC BY 3.0) as in [its notices](tools/ear/tilawa/NOTICE.md) |
+| QuickJS, with changes marked `AZKAR PATCH` | `tools/ear/quickjs` | MIT, beside it |
+| ONNX Runtime 1.24.4: headers here, the library in the releases | `tools/ear/ort` | MIT, beside it |
 | Unicode data | `app/content` | [docs/Unicode-license.txt](docs/Unicode-license.txt) |
 
-Recitations are not part of this repository or its releases. The app downloads them from EveryAyah.com when the user asks; the rights stay with their owners.
+Recitations are not part of this repository or its releases. The app downloads them from EveryAyah.com when the user asks; the rights stay with their owners. Nor are the voice models: Tilawa's (MIT), which the app downloads from its GitHub release, and [HisnLabs Tajweed v2](https://huggingface.co/Hisnlabs/tajweed-v2) (Apache 2.0, made from tarteel-ai/whisper-base-ar-quran, Apache 2.0), which it downloads from Hugging Face, both when the user asks.

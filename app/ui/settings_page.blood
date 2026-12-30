@@ -55,8 +55,8 @@ fn place_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         for i in 0..azkar.prayer.METHODS.len() {
             let on: bool = a.s.method == i
             v.row_ix(i, ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.card }), hover_bg: .Some(l.raised), radius: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
-                line(mut v, "t", azkar.prayer.METHODS[i].name, 14.5, if on { BOLD } else { UI }, l.ink)
                 v.on_click(.Do(knob(.Method, i.to_i64())))
+                line(mut v, "t", azkar.prayer.METHODS[i].name, 14.5, if on { BOLD } else { UI }, l.ink)
             }
         }
         pick(mut v, l, "وقت العصر", "", ["الجمهور", "الحنفي"], [0, 1], if a.s.hanafi { 1 } else { 0 }, .Hanafi)
@@ -76,6 +76,7 @@ fn place_tab(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
 fn voice(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, ix: u64, name: str, about: str, on: bool, choose: azkar.app.Msg, hear: u64) {
     v.row_ix(ix, ui.Box { gap: 10.0, align: .Center }) { mut v =>
         v.row("pick", ui.Box { gap: 12.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.card }), hover_bg: .Some(if on { l.tint } else { l.raised }), radius: 10.0, pad: ui.Insets.xy(12.0, 7.0) }) }) { mut v =>
+            v.on_click(.Do(choose))
             let ring_ink: ui.Color = if on { l.green } else { l.soft }
             v.canvas("dot", ui.Size { w: 20.0, h: 20.0 }) { mut c, _t =>
                 c.arc(pt(10.0, 10.0), 8.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.8, ink: ring_ink })
@@ -85,7 +86,6 @@ fn voice(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, ix: u64, name: str, abou
                 txt(mut v, "t", name, 14.5, if on { BOLD } else { UI }, l.ink)
                 txt(mut v, "a", about, 13.0, UI, l.soft)
             }
-            v.on_click(.Do(choose))
         }
         if hear != azkar.app.NO_SOUND {
             let now: bool = a.hearing == hear

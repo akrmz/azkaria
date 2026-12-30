@@ -105,9 +105,9 @@ pub fn icon_button(mut v: ui.View<Ev>, l: Look, key: str, which: Icon, label: st
     let bg: ui.Color = if main { l.green } else if tone is .Quiet { ui.Color.with_alpha(l.raised, 0.0) } else { l.raised }
     let over: ui.Color = ui.Color.mix_srgb(if tone is .Quiet { l.raised } else { bg }, l.ink, 0.1)
     v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(over), radius: size / 2.0 }) }) { mut v =>
-        icon(mut v, "i", which, size * 0.5, if main { l.on_green } else { l.ink })
         v.on_click(.Do(msg))
         v.describe_click_label(label)
+        icon(mut v, "i", which, size * 0.5, if main { l.on_green } else { l.ink })
     }
 }
 
@@ -122,12 +122,12 @@ pub fn choices(mut v: ui.View<Ev>, l: Look, key: str, labels: [str], chosen: u64
 pub fn switch(mut v: ui.View<Ev>, l: Look, key: str, on: bool, msg: azkar.app.Msg) {
     let track: ui.StyleId = v.style(ui.Style { bg: .Some(if on { l.green } else { l.line }), radius: 13.0, animate: true })
     v.stack(key, ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: track }) { mut v =>
+        v.on_click(.Do(msg))
         // On is at the left end: the control is mirrored like everything else.
         let x: f32 = v.spring("knob", if on { 0.0 } else { 1.0 }, motion.SNAP)
         v.canvas("dot", ui.Size { w: 46.0, h: 26.0 }) { mut c, _t =>
             disc(mut c, 13.0 + 20.0 * x, 13.0, 9.5, if l.dark && !on { l.soft } else { rgb(0xFFFFFF) })
         }
-        v.on_click(.Do(msg))
     }
 }
 
@@ -210,7 +210,7 @@ pub fn star8(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, turn: f32, st: ui.can
     }
 }
 
-@derive(Copy, Eq) pub enum Icon { Home, Book, Clock, Calendar, Beads, Quran, Scale, Repeat, Star, Gear, Heart, HeartFull, Moon, Close, Play, Pause, Left, Right }
+@derive(Copy, Eq) pub enum Icon { Home, Book, Clock, Calendar, Beads, Quran, Scale, Repeat, Star, Gear, Heart, HeartFull, Moon, Close, Play, Pause, Left, Right, Mic, Mark, MarkFull, Full, List }
 
 pub fn icon(mut v: ui.View<Ev>, key: str, which: Icon, size: f32, ink: ui.Color) {
     v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
@@ -304,6 +304,38 @@ pub fn icon(mut v: ui.View<Ev>, key: str, which: Icon, size: f32, ink: ui.Color)
             .Right => {
                 c.line(pt(9.0 * k, 5.0 * k), pt(16.0 * k, 12.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
                 c.line(pt(16.0 * k, 12.0 * k), pt(9.0 * k, 19.0 * k), ui.canvas.StrokeStyle { width: 2.2 * k, ink })
+            },
+            .Mic => {
+                c.line(pt(12.0 * k, 6.5 * k), pt(12.0 * k, 11.0 * k), ui.canvas.StrokeStyle { width: 6.4 * k, ink })
+                c.arc(pt(12.0 * k, 11.0 * k), 6.6 * k, 0.0, 3.1416, s)
+                c.line(pt(12.0 * k, 17.6 * k), pt(12.0 * k, 21.0 * k), s)
+                c.line(pt(8.5 * k, 21.0 * k), pt(15.5 * k, 21.0 * k), s)
+            },
+            .Mark | .MarkFull => {
+                if which is .MarkFull {
+                    c.tri_solid(pt(6.5 * k, 4.0 * k), pt(17.5 * k, 4.0 * k), pt(6.5 * k, 20.0 * k), ink, 0)
+                    c.tri_solid(pt(6.5 * k, 4.0 * k), pt(17.5 * k, 4.0 * k), pt(17.5 * k, 20.0 * k), ink, 0)
+                }
+                c.line(pt(6.5 * k, 4.0 * k), pt(17.5 * k, 4.0 * k), s)
+                c.line(pt(6.5 * k, 4.0 * k), pt(6.5 * k, 20.0 * k), s)
+                c.line(pt(17.5 * k, 4.0 * k), pt(17.5 * k, 20.0 * k), s)
+                c.line(pt(6.5 * k, 20.0 * k), pt(12.0 * k, 15.0 * k), s)
+                c.line(pt(17.5 * k, 20.0 * k), pt(12.0 * k, 15.0 * k), s)
+            },
+            .Full => {
+                for x in [4.0f32, 20.0] { for y in [4.0f32, 20.0] {
+                    let dx: f32 = if x < 12.0 { 5.0 } else { -5.0 }
+                    let dy: f32 = if y < 12.0 { 5.0 } else { -5.0 }
+                    c.line(pt(x * k, y * k), pt((x + dx) * k, y * k), s)
+                    c.line(pt(x * k, y * k), pt(x * k, (y + dy) * k), s)
+                } }
+            },
+            .List => {
+                for i in 0..3 {
+                    let y: f32 = (6.0 + 6.0 * i.to_f32()) * k
+                    disc(mut c, 19.5 * k, y, 1.4 * k, ink)
+                    c.line(pt(4.0 * k, y), pt(15.5 * k, y), s)
+                }
             },
             .Close => {
                 c.line(pt(6.0 * k, 6.0 * k), pt(18.0 * k, 18.0 * k), s)

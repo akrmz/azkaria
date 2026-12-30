@@ -11,6 +11,8 @@ pub const PILL: u32 = 5
 pub const FETCHED: u32 = 6
 /// The setup program asks the app to end.
 pub const QUIT: u32 = 7
+/// The listening helper has said something: see `Listener.hear`.
+pub const HEARD: u32 = 8
 /// Menu commands arrive as `MENU + id`.
 pub const MENU: u32 = 100
 
@@ -38,6 +40,16 @@ pub service Net {
     fn cancel()
     /// A file's SHA-256 in small hex digits; empty when it cannot be read.
     fn digest(path: str) -> str
+}
+
+/// The helper program that hears a recitation, running only while it is wanted.
+pub service Listener {
+    /// Starts it: its own folder, and the folder of the voice models.
+    fn start(engine: str, models: str) -> bool
+    fn tell(line: str)
+    /// The lines it has said since the last time.
+    fn hear() -> str
+    fn stop()
 }
 
 pub service Notifier { fn notify(title: str, body: str) }
@@ -98,6 +110,10 @@ pub extern service Win32 {
     fn front(title: [u8]) = "az_front";
     fn drag(mut out: [i32]) -> u32 = "az_drag";
     fn over(title: [u8]) -> u32 = "az_over";
+    fn ear_start(engine: [u8], models: [u8]) -> u32 = "az_ear_start";
+    fn ear_tell(line: [u8]) = "az_ear_tell";
+    fn ear_lines(mut out: [u8]) -> u32 = "az_ear_lines";
+    fn ear_stop() = "az_ear_stop";
 }
 
 pub layer AudioPlayer.Win32: AudioPlayer needs { Win32 } {
@@ -126,6 +142,17 @@ pub layer Net.Win32: Net needs { Win32 } {
         for x in r { out.push(HEX[(x / 16).to_u64()]); out.push(HEX[(x % 16).to_u64()]) }
         out
     }
+}
+
+pub layer Listener.Win32: Listener needs { Win32 } {
+    fn start(engine: str, models: str) -> bool { Win32.ear_start(std.bytes.of_str(engine), std.bytes.of_str(models)) == 1 }
+    fn tell(line: str) { Win32.ear_tell(std.bytes.of_str(line)) }
+    fn hear() -> str {
+        let out: Vec<u8> = Vec.filled(32768, 0)
+        let n: u32 = Win32.ear_lines(mut out)
+        std.bytes.to_str(out.view_of()[0..n.to_u64()]) ?? ""
+    }
+    fn stop() { Win32.ear_stop() }
 }
 
 pub layer Notifier.Win32: Notifier needs { Win32 } {
@@ -181,6 +208,13 @@ pub layer Net.Silent: Net {
     fn state() -> Fetch { Fetch {} }
     fn cancel() {}
     fn digest(path: str) -> str { "" }
+}
+/// A computer that hears nothing.
+pub layer Listener.Silent: Listener {
+    fn start(engine: str, models: str) -> bool { false }
+    fn tell(line: str) {}
+    fn hear() -> str { "" }
+    fn stop() {}
 }
 pub layer Notifier.Silent: Notifier { fn notify(title: str, body: str) {} }
 pub layer Desktop.Silent: Desktop {

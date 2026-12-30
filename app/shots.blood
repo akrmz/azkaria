@@ -274,7 +274,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
         // Double-size pictures for the web page: `shots.exe site`.
         if want.len() == 1 && want[0] == "site" { site() }
         // The pages of the Quran, from the same scenes the fit check uses, at the smallest window.
-        for i in 0..85 {
+        for i in 0..122 {
             if !wanted(want, "scenes") && !wanted(want, "scene$i") { continue }
             let t = top(DAY_NOON)
             t.area = azkar.host.Area { x: 0.0, y: 0.0, w: 920.0, h: 600.0 }
@@ -325,6 +325,25 @@ priv fn site() needs { ui.WindowHost, std.sys.Fs } {
     let t = settled(DAY_NOON); t.a.update(.OpenCat(0)); t.a.update(.Step(5)); t.a.update(.Count); shot("site_azkar", move t)
     let t = settled(DAY_NOON); t.a.update(.Go(.Prayer)); shot("site_prayer", move t)
     let u = top(DAY_NOON); u.a.toast = .Adhan { prayer: 3, at: u.a.today.at[4], late: false }; u.a.engine.audio = .Playing(1); u.a.main_open = false; shot("site_adhan", move u)
+    let t = settled(DAY_NOON)
+    t.a.book = book.clone()
+    t.a.ear.here = true
+    let from: u64 = azkar.quran.verse(18, 10) ?? 0
+    t.a.update(.Verse(from)); t.a.ear.span = 1; t.a.update(.Cover(true)); t.a.update(.Listen(.Test))
+    t.a.ear.live = .On; t.a.ear.level = 62; t.a.ear.heard = true
+    t.a.ear.top = azkar.hifz.At { verse: from + 2, word: 4 }; t.a.ear.now = t.a.ear.top
+    shot("site_heart", move t)
+    // Reading: stopped at another word.
+    let t = settled(DAY_NOON)
+    t.a.book = book.clone()
+    t.a.ear.here = true
+    let at: azkar.hifz.At = azkar.hifz.At { verse: azkar.quran.verse(36, 2) ?? 0, word: 2 }
+    t.a.update(.Verse(at.verse)); t.a.verse = .None; t.a.update(.Listen(.Follow))
+    let n: azkar.hifz.Note = azkar.hifz.Note { id: "1", slip: .Wrong, at, said: "الرَّحِيم" }
+    t.a.ear.live = .On; t.a.ear.level = 62; t.a.ear.heard = true; t.a.ear.now = at; t.a.ear.words = 3
+    t.a.ear.notes = [n.clone()]
+    t.a.ear.halt = azkar.app.Halt { on: true, note: n.clone(), said: n.said.clone() }
+    shot("site_hifz", move t)
     for k in 0..4 {
         let t = settled(DAY_NOON)
         t.a.book = book.clone()

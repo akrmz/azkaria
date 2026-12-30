@@ -1,5 +1,5 @@
 /// AZKAR PATCH (whole file): a scrollbar for every `View.scroll` whose style names a `color`, the
-/// keys that scroll, and `View.reveal`. Upstream only scrolls by wheel or trackpad. The bar is on
+/// keys that scroll, `View.reveal`, and going on past the end of what scrolls. Upstream only scrolls by wheel or trackpad. The bar is on
 /// the side where lines end, inside the scroll's own padding, so it takes no room from the content.
 namespace ui.engine
 
@@ -158,4 +158,27 @@ fn key_scroll<Msg>(mut w: Scene<Msg>, key: KeyIn, mods: Mods) -> bool {
     let moved = w.eph.scroll_to(id, to, s.most, w.now_ns, w.motion.spring(.Scroll))
     if moved { w.scroll_moved = true }
     moved
+}
+
+/// How long the wheel must have been at the end before it goes past it, so that a page is not turned
+/// by the momentum that brought it there.
+const PAST_NS: u64 = 400000000u64
+
+/// What a page does when it is scrolled past its end: `View.key` for Page Down with Alt, or for Page
+/// Up with Alt past its start.
+priv fn past<Msg: std.Clone>(w: Scene<Msg>, down: bool) -> Option<Msg> {
+    let (b, i) = bound_scope_key_slot(w, if down { KeyIn.PageDown } else { KeyIn.PageUp }, Mods { opt: true })?
+    .Some(w.bindings[b].msgs[i.to_u64()].clone())
+}
+
+fn past_key<Msg: std.Clone>(mut w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<Msg> {
+    if mods.cmd || mods.ctrl || mods.opt || mods.shift || !(key is .PageUp | .PageDown) { return .None }
+    past(w, key is .PageDown)
+}
+
+fn past_wheel<Msg: std.Clone>(mut w: Scene<Msg>, dy: f32, moved: bool) -> Option<Msg> {
+    if moved { w.eph.wheel_ns = w.now_ns; return .None }
+    if dy == 0.0 || w.now_ns < w.eph.wheel_ns.wrapping_add(PAST_NS) { return .None }
+    w.eph.wheel_ns = w.now_ns
+    past(w, dy > 0.0)
 }

@@ -17,6 +17,8 @@ priv fn cut<Msg>(w: ui.Scene<Msg>, tag: str, mut out: Vec<str>) -> u64 {
             let room: f32 = if d.kind[i] is .Button { r.w - pad.left - pad.right } else { r.w }
             let tall: bool = r.h > d.font[i].effective_pt() * 2.2
             if !tall && l.line[i] > room + 1.0 { why = "line ${l.line[i]} in $room" }
+            // A line higher than its box is not drawn at all.
+            if d.kind[i] is .Text && r.h > 0.5 && d.font[i].line_height > r.h + 0.5 { why = "$why line height ${d.font[i].line_height} in ${r.h}" }
             if tall && l.nat[i].h > r.h + 1.0 { why = "height ${l.nat[i].h} in ${r.h}" }
         }
         // Inside every box around it; a scrolled one may be taller than its window.
@@ -31,6 +33,8 @@ priv fn cut<Msg>(w: ui.Scene<Msg>, tag: str, mut out: Vec<str>) -> u64 {
         }
         // Drawn at a size it was not measured at, a line loses its end.
         if text && d.font[i].effective_pt() * 2.0 != std.f32.round(d.font[i].effective_pt() * 2.0) && d.font[i].effective_pt() < 40.0 { why = "$why size ${d.font[i].effective_pt()}" }
+        // `v.on_click` belongs to what was drawn last: called after a text, only the text can be pressed.
+        if d.kind[i] is .Text && d.msg[i] is .Some(_) { why = "$why only the text can be pressed" }
         if why.len() == 0 { continue }
         let words: str = if text { std.text.from_utf8(d.bytes[d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64()].to_vec()) ?? "?" } else { "(box)" }
         out.push("$tag: $why: $words")
@@ -210,6 +214,118 @@ priv fn stage(i: u64, book: azkar.quran.Book, mut t: azkar.view.Top) -> str {
         t.a.presets[0].target = 0
         for d: i64 in 1i64..7i64 { t.a.bead_days.push((t.a.day - d, d * 150)) }
         return "tasbih large"
+    }
+    k -= 1
+    if k < 16 {
+        // Listening: the question, a covered passage, what came of it, following, finding, the review list, the search beside the page.
+        t.a.book = book.clone()
+        t.a.ear.here = k != 0 && k != 1
+        t.a.s.font_step = k % 6
+        let ix: u64 = azkar.quran.verse(if k % 2 == 0 { 2u64 } else { 18 }, if k % 2 == 0 { 282u64 } else { 19 }) ?? 0
+        if k == 8 { ix = azkar.quran.verse(55, 13) ?? 0 }
+        t.a.update(.Verse(ix))
+        if k == 0 { t.a.update(.Listen(.Follow)); return "ear asks" }
+        if k == 1 { t.a.update(.Listen(.Follow)); t.a.job = .Ear; t.a.got = azkar.host.Fetch { state: .Running, bytes: 21000000 }; return "ear loads" }
+        if k < 9 {
+            t.a.ear.span = k % 4
+            t.a.update(.Cover(true))
+            if k == 2 { return "covered" }
+            t.a.ear.top = azkar.hifz.At { verse: ix + (if k == 8 { 5 } else { 0 }), word: 12 }
+            if k == 3 { return "covered some" }
+            t.a.ear.listened = true
+            t.a.ear.kind = .Test
+            t.a.ear.now = t.a.ear.top
+            t.a.ear.heard = true
+            for w in 3u64..(if k == 5 { 4u64 } else { 10 }) { if k != 7 { t.a.ear.notes.push(azkar.hifz.Note { id: "$w", slip: match w % 4 { 0 => azkar.hifz.Slip.Wrong, 1 => .Missing, 2 => .Added, _ => if k == 6 { .Skipped } else { .Wrong } }, at: azkar.hifz.At { verse: ix, word: w } }) } }
+            if k < 5 { t.a.ear.live = if k == 4 { .On } else { .Ending }; t.a.ear.level = 70; t.a.ear.quiet = 40; return "listening $k" }
+            t.a.ear.hints = 12
+            if k == 8 { t.a.ear.live = .On; t.a.ear.level = 55; return "listening 8" }
+            t.a.ear.over = true
+            return "outcome $k"
+        }
+        if k == 9 { t.a.update(.Listen(.Follow)); t.a.ear.live = .On; t.a.ear.level = 50; t.a.ear.now = azkar.hifz.At { verse: ix, word: 5 }; t.a.ear.heard = true; return "follows" }
+        if k == 10 || k == 11 {
+            t.a.update(.Go(.Quran))
+            t.a.update(.Listen(.Find))
+            if k == 11 { t.a.ear.live = .On; t.a.ear.level = 60; t.a.ear.maybe = [ix, 6000, 281] }
+            return "finds $k"
+        }
+        if k == 12 { t.a.s.review = [7, 281, 2300, 6235]; t.a.s.bookmarks = [1, 604]; t.a.update(.QuranTab(2)); return "review" }
+        if k == 13 { t.a.update(.QuranTab(4)); t.a.update(.ReciterList(true)); return "reciters" }
+        t.a.update(.Goto(true))
+        if k == 15 { t.a.typed(azkar.app.F_GOTO, "البقرة"); t.a.s.tafsir = true }
+        return "go to $k"
+    }
+    k -= 16
+    if k < 14 {
+        // Corrected while reading: each kind of slip in small and large type, read again, the reciter reading, by heart, and what comes after.
+        t.a.book = book.clone()
+        t.a.ear.here = true
+        t.a.s.font_step = [2u64, 5, 0, 4, 2, 1, 2, 3, 2, 5, 2, 1, 5, 2][k]
+        let ix: u64 = azkar.quran.verse(36, if k % 2 == 0 { 2u64 } else { 40 }) ?? 0
+        t.a.update(.Verse(ix))
+        let slip: azkar.hifz.Slip = match k % 4 { 0 => if k == 4 { azkar.hifz.Slip.Vowel } else { azkar.hifz.Slip.Wrong }, 1 => .Missing, 2 => .Added, _ => if k == 7 { azkar.hifz.Slip.Tajweed } else { azkar.hifz.Slip.Skipped } }
+        let n: azkar.hifz.Note = azkar.hifz.Note { id: "1", slip, at: azkar.hifz.At { verse: ix, word: if slip is .Skipped { 1u64 } else { 2 } }, said: if slip is .Vowel { "وَخُلِقنَاكُمُ" } else if slip is .Wrong { "الرَّحِيم" } else if slip is .Added { "وَاسْتَغْفِرُوهُ" } else { "" } }
+        if k < 8 {
+            t.a.update(.Listen(.Follow))
+            t.a.ear.live = .On
+            t.a.ear.level = 50
+            t.a.ear.words = 12
+            if k == 6 { t.a.ear.cover = true; t.a.ear.kind = .Test; t.a.ear.from = ix; t.a.ear.to = ix + 5; t.a.ear.top = n.at }
+            t.a.ear.notes = [n.clone()]
+            t.a.ear.now = n.at
+            t.a.ear.heard = true
+            t.a.ear.halt = azkar.app.Halt { on: true, note: n.clone(), said: n.said.clone(), tries: if k > 3 { 2 } else { 0 }, reading: k == 5 }
+            return "stopped $k"
+        }
+        for w in 1u64..(if k == 9 { 2u64 } else { 6 }) { t.a.s.slips.push(azkar.core.Slipped { verse: ix.to_i64() + (w / 4).to_i64(), word: w.to_i64(), kind: (w % 4).to_i64(), times: w.to_i64() * 3 - 2, said: if w % 2 == 0 { "الرَّحِيم" } else { "" } }) }
+        t.a.s.slips.push(azkar.core.Slipped { verse: ix.to_i64(), word: 5, kind: 4, times: 2, said: "وَخُلِقنَاكُمُ" })
+        if k == 8 || k == 9 {
+            t.a.update(.Listen(.Follow))
+            t.a.ear.live = .Off
+            t.a.ear.over = true
+            t.a.ear.words = 1234
+            t.a.ear.verses = [azkar.hifz.At { verse: ix, word: 2 }, azkar.hifz.At { verse: ix + 1, word: 9 }, azkar.hifz.At { verse: ix + 2, word: 30 }]
+            t.a.ear.ended = t.a.ear.since + 754
+            for w in 1u64..(if k == 9 { 2u64 } else { 6 }) { t.a.ear.notes.push(azkar.hifz.Note { id: "$w", slip: match w % 4 { 0 => azkar.hifz.Slip.Wrong, 1 => .Missing, 2 => .Added, _ => .Skipped }, at: azkar.hifz.At { verse: ix + w / 4, word: w }, said: if w % 2 == 0 { "الرَّحِيم" } else { "" }, mended: w % 2 == 0 }) }
+            for w in 1u64..(if k == 9 { 2u64 } else { 40 }) { t.a.ear.remarks.push(azkar.hifz.Note { id: "t$w", slip: .Tajweed, at: azkar.hifz.At { verse: ix + 2, word: w }, said: if w % 2 == 0 { "المد" } else { "القلقلة" } }) }
+            return "read out $k"
+        }
+        if k == 10 { t.a.s.review = [ix.to_i64(), ix.to_i64() + 1]; t.a.update(.QuranTab(2)); return "slips kept" }
+        if k == 11 { t.a.s.review = [ix.to_i64()]; return "slips on the page" }
+        if k == 12 { t.a.update(.Listen(.Follow)); t.a.ear.live = .On; t.a.ear.level = 40; return "before reading" }
+        t.a.update(.QuranTab(4))
+        return "ear card"
+    }
+    k -= 14
+    if k < 2 {
+        // What is read is not in the surah that is open, before and after some of it was.
+        t.a.book = book.clone()
+        t.a.ear.here = true
+        let ix: u64 = azkar.quran.verse(if k == 0 { 63u64 } else { 58 }, 3) ?? 0
+        t.a.update(.Verse(ix))
+        t.a.update(.Listen(.Follow))
+        t.a.ear.live = .On
+        t.a.ear.level = 50
+        if k > 0 { t.a.ear.words = 1234; t.a.ear.now = azkar.hifz.At { verse: ix, word: 5 }; t.a.ear.heard = true }
+        t.a.ear.away = true
+        return "elsewhere $k"
+    }
+    k -= 2
+    if k < 5 {
+        // The file for the vowels is offered, before reading and on its page, and arrives; read too fast.
+        t.a.book = book.clone()
+        t.a.ear.here = true
+        t.a.ear.partly = k < 4
+        if k % 2 == 1 { t.a.job = .Ear; t.a.got = azkar.host.Fetch { state: .Running, bytes: 12000000 } }
+        let ix: u64 = azkar.quran.verse(36, 3) ?? 0
+        t.a.update(.Verse(ix))
+        if k == 2 || k == 3 { t.a.update(.QuranTab(4)); return "vowels card $k" }
+        t.a.update(.Listen(.Follow))
+        t.a.ear.live = .On
+        t.a.ear.level = 50
+        if k == 4 { t.a.job = .None; t.a.ear.words = 1234; t.a.ear.now = azkar.hifz.At { verse: ix, word: 5 }; t.a.ear.heard = true; t.a.ear.slower = t.a.now + 9; return "too fast" }
+        return "vowels offered $k"
     }
     ""
 }

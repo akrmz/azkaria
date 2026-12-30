@@ -12,7 +12,7 @@ namespace azkar.app
     CityTime
     AfterAdhan
     Tafsir
-    ReciteVolume, Repeat, AfterSurah, SideList, Wide, Updates, Chain
+    ReciteVolume, Repeat, AfterSurah, SideList, Wide, Updates, Chain, AtSlip, Prompt, Tajweed, Care
 }
 
 @derive(Copy, Eq) pub enum Msg {
@@ -105,6 +105,37 @@ namespace azkar.app
     GetAll
     StopGet
     DropSurah(u64)
+    /// Hears the user: a passage by heart, to follow along, or to find a verse.
+    Listen(Kind)
+    Hush
+    HushIf(u64)
+    /// Covers the passage from the chosen verse on, to say it by heart; or uncovers it.
+    Cover(bool)
+    Span(u64)
+    Again
+    /// On to the passage after this one.
+    Onward
+    /// Uncovers the next word, or as far as the end of a verse.
+    Hint(Option<u64>)
+    /// Shows a verse where it is, and changes nothing else.
+    Show(u64)
+    /// The page was read to its end: the next one, when nothing else has happened since.
+    TurnOn(u64)
+    /// Stopped at a slip: hear the word as it is, or its whole verse, go on without it, or it was no slip.
+    RightReading
+    RightVerse
+    Pass
+    NoSlip
+    /// What is read is looked for in the whole Quran.
+    AskEar(bool)
+    GetEar
+    DropEar
+    /// Takes a verse off the list of those to look at again, or says it by heart again.
+    Reviewed(u64)
+    TestVerse(u64)
+    /// The list of surahs beside the page, with its search.
+    Goto(bool)
+    ReciterList(bool)
     /// Looks for a newer version, and changes to it.
     CheckUpdate
     ApplyUpdate
@@ -145,8 +176,9 @@ pub enum Out {
     Front
     /// Let the pill follow the pointer.
     Drag
-    /// Play what the player is at.
+    /// Play what the player is at, or the words of it that were cut out.
     Recite
+    PlayPart
     Hold(bool)
     /// See which surahs of the reciter are on the disk.
     Have
@@ -154,6 +186,13 @@ pub enum Out {
     CancelFetch
     Fetched
     Drop(str)
+    EarStart
+    EarTell(str)
+    EarStop
+    /// The helper has said something.
+    EarHeard
+    GetEar
+    DropEar
     Check
     Update
     Site(u64)
@@ -173,7 +212,9 @@ pub const F_OWN_REPEAT: u64 = 9
 /// Gold price, silver price, cash, gold g, silver g, investments, goods, owed to me, debts.
 pub const F_ZAKAT: u64 = 10
 pub const F_QURAN: u64 = 19
-pub const FIELDS: u64 = 20
+/// The search beside the open page.
+pub const F_GOTO: u64 = 20
+pub const FIELDS: u64 = 21
 
 pub const FAVS: u8 = 200
 pub const ONE: u8 = 201
@@ -272,6 +313,12 @@ pub struct App {
     found: Vec<azkar.quran.Found> = []
     found_all: u64 = 0
     quran_tab: u64 = 0
+    /// The list beside the page was opened where there is little room, and what its search leads to.
+    goto_open: bool = false
+    goto_found: Vec<azkar.quran.Found> = []
+    /// All the reciters are shown, to choose another.
+    reciters_open: bool = false
+    ear: Ear = Ear {}
     /// The sound being tried in the settings, or `NO_SOUND`.
     hearing: u64 = 99
     player: azkar.recite.Player = azkar.recite.Player {}
@@ -613,7 +660,7 @@ priv fn App.run(mut a: App, fx: Vec<azkar.engine.Effect>) {
             .StopSound => a.out.push(.Stop),
             .StartSound(kind) => {
                 a.hearing = NO_SOUND
-                if a.s.adhan[kind.to_u64()] != 2 && !a.s.muted { a.yield_sound() }
+                if a.s.adhan[kind.to_u64()] != 2 && !a.s.muted { a.yield_sound(); a.update(.Hush) }
                 let mode: u64 = a.s.adhan[kind.to_u64()]
                 if mode == 2 || a.s.muted { a.engine.sound_ended() } else { a.out.push(.Play { prayer: kind.to_u64(), short: mode == 1 }) }
             },
@@ -666,6 +713,10 @@ priv fn App.set(mut a: App, knob: Knob, to: i64) {
         .Repeat => { a.s.repeat = u },
         .AfterSurah => { a.s.after_surah = u },
         .SideList => { a.s.side_list = b(to) },
+        .AtSlip => { a.s.at_slip = u; if u > 0 && a.ear.halt.on { a.pass(false) } },
+        .Prompt => { a.s.prompt = b(to) },
+        .Tajweed => { a.s.tajweed = b(to) },
+        .Care => { a.s.care = u; if a.ear.live is .On { a.out.push(.EarTell("care ${a.s.care}")) } },
         .Chain => { a.s.chain = b(to); a.turn_at = 0 },
         .Wide => { a.s.wide = b(to) },
         .Updates => { a.s.updates = b(to) },
@@ -757,6 +808,7 @@ pub fn App.tip(a: App) -> str {
 
 pub fn App.typed(mut a: App, field: u64, move text: str) {
     a.fields[field] = move text
+    if field == F_GOTO { a.goto_found = a.book.search(a.fields[F_GOTO], 25).0 }
     if field == F_QURAN { if a.book.verses.len() == 0 { a.out.push(.OpenBook) } else { a.seek() } }
 }
 
@@ -775,6 +827,14 @@ fn App.turn_to(mut a: App, page: i64) {
     a.out.push(.SaveSettings)
 }
 
+/// Brings a verse into sight.
+fn App.open_at(mut a: App, ix: u64) {
+    if ix >= azkar.quran.VERSES { return }
+    if a.s.leaf != azkar.quran.page_of(ix) { a.turn_to(azkar.quran.page_of(ix)) }
+    a.verse = .Some(ix)
+    a.reveal += 1
+}
+
 /// Shows a page of the mushaf and remembers it as the last one read.
 priv fn App.open_leaf(mut a: App, page: i64) {
     a.turn_to(page)
@@ -787,7 +847,10 @@ priv fn App.open_leaf(mut a: App, page: i64) {
 pub fn App.update(mut a: App, msg: Msg) {
     match msg {
         .Tick => (),
-        .Go(p) => { a.page = p; a.khushu = false; a.main_open = true; if p is .Quran && a.have.len() == 0 { a.out.push(.Have) } },
+        .Go(p) => {
+            if !(p is .Mushaf) { a.deafen(); a.uncover() }
+            a.page = p; a.khushu = false; a.main_open = true; if p is .Quran && a.have.len() == 0 { a.out.push(.Have) }
+        },
         .OpenCat(c) => { a.open_list(c); a.main_open = true },
         .OpenFavs => a.open_list(FAVS),
         .OpenItem(id) => { a.cat = ONE; a.reading = [id]; a.at = 0; a.page = .Reader },
@@ -984,22 +1047,27 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.table = []
             if a.table_open { a.out.push(.Table) }
         },
-        .Leaf(p) => { a.sliding = 0; a.open_leaf(p) },
+        .Leaf(p) => { a.sliding = 0; a.goto_open = false; a.open_leaf(p); a.cover_here(); a.led(.None) },
         .Turn(by) => {
             let to: i64 = a.s.leaf + by
-            if to >= 1 && to <= azkar.quran.PAGES { a.open_leaf(to) }
+            if to >= 1 && to <= azkar.quran.PAGES { a.open_leaf(to); a.cover_here(); a.led(.None) }
         },
         .Surah(s) => {
             let .Some(ix) = azkar.quran.verse(s + 1, 1) else { return }
             a.open_leaf(azkar.quran.page_of(ix))
             a.leaf_from = ix
             a.reveal += 1
+            a.goto_open = false
+            a.cover_here()
+            a.led(.Some(ix))
         },
         .Verse(ix) => {
             if ix >= azkar.quran.VERSES { return }
             a.open_leaf(azkar.quran.page_of(ix))
             a.verse = .Some(ix)
             a.reveal += 1
+            a.goto_open = false
+            a.led(.Some(ix))
         },
         .Pick(ix) => { a.verse = if a.verse == Option.Some(ix) { .None } else { .Some(ix) } },
         .Slide(p) => { a.sliding = p },
@@ -1016,6 +1084,15 @@ pub fn App.update(mut a: App, msg: Msg) {
         },
         .QuranTab(t) => { a.quran_tab = t; a.page = .Quran; a.main_open = true; if a.have.len() == 0 { a.out.push(.Have) } },
         .Recite(_) | .ReciteToggle | .ReciteStop | .ReciteStep(_) | .Reciter(_) | .GetSurah(_) | .GetAll | .StopGet | .DropSurah(_) => a.listen(msg),
+        .Listen(_) | .Hush | .HushIf(_) | .Cover(_) | .Span(_) | .Again | .Onward | .Hint(_) | .Show(_) | .RightReading | .RightVerse | .TurnOn(_) | .Pass | .NoSlip | .AskEar(_) | .GetEar | .DropEar | .Reviewed(_) | .TestVerse(_) => a.hear(msg),
+        .Goto(on) => {
+            a.goto_open = on
+            a.s.side_list = on
+            a.fields[F_GOTO] = ""
+            a.goto_found = []
+            a.out.push(.SaveSettings)
+        },
+        .ReciterList(on) => { a.reciters_open = on },
         .CheckUpdate => { a.news.asked = true; a.out.push(if a.news.stage is .Found | .Ready { Out.Update } else { Out.Check }) },
         .ApplyUpdate => a.out.push(.Update),
         .Site(i) => a.out.push(.Site(i)),
@@ -1093,7 +1170,7 @@ pub fn App.update(mut a: App, msg: Msg) {
         .PillGrab => a.out.push(.Drag),
         .Focused(on) => { a.focused = on },
         .ShowMain => { a.main_open = true; a.out.push(.Front) },
-        .HideMain => { a.main_open = false; a.khushu = false },
+        .HideMain => { a.main_open = false; a.khushu = false; a.deafen() },
         .Quit => { a.quitting = true },
         .Host(cmd) => a.host(cmd),
     }
@@ -1115,6 +1192,7 @@ priv fn App.host(mut a: App, cmd: u32) {
     if cmd == azkar.host.PILL { a.set(.Pill, if a.s.pill { 0 } else { 1 }); return }
     if cmd == azkar.host.QUIT { a.quitting = true; return }
     if cmd == azkar.host.FETCHED { a.out.push(.Fetched); return }
+    if cmd == azkar.host.HEARD { a.out.push(.EarHeard); return }
     if cmd == azkar.host.SOUND_ENDED && a.player.sounding && !(a.engine.audio is .Playing(_)) { a.recited(); return }
     if cmd == azkar.host.SOUND_ENDED {
         let was: azkar.engine.Audio = a.engine.audio

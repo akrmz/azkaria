@@ -4,7 +4,7 @@ namespace azkar.view
 
 /// The widest a page of the mushaf gets.
 const LEAF_W: f32 = 900.0
-const LIST_W: f32 = 186.0
+const LIST_W: f32 = 214.0
 
 /// The surah's name in a frame, and its basmala. `serial` above 0 scrolls to it.
 fn surah_head(mut v: ui.View<Ev>, l: Look, ix: u64, surah: u64, serial: u64) {
@@ -23,7 +23,10 @@ fn surah_head(mut v: ui.View<Ev>, l: Look, ix: u64, surah: u64, serial: u64) {
 const TAFSIR_FROM: str = "التفسير الميسر، مجمع الملك فهد لطباعة المصحف الشريف. المصدر: QuranEnc.com، الإصدار V1.0.1."
 
 /// The verse the page should show: the one recited, the one chosen, or where the surah begins.
-fn aim(a: azkar.app.App) -> u64 { if a.player.on && azkar.quran.page_of(a.player.verse) == a.s.leaf { a.player.verse } else { a.verse ?? a.leaf_from } }
+fn aim(a: azkar.app.App) -> u64 {
+    if a.ear.heard && !(a.ear.live is .Off) && azkar.quran.page_of(a.ear.now.verse) == a.s.leaf { return a.ear.now.verse }
+    if a.player.on && azkar.quran.page_of(a.player.verse) == a.s.leaf { a.player.verse } else { a.verse ?? a.leaf_from }
+}
 
 /// The size of prose at the chosen step. Always whole or half points: a text whose size is anything
 /// else is measured at one size and drawn at another, and loses its last word.
@@ -32,21 +35,25 @@ fn prose(a: azkar.app.App, least: f32, step: f32) -> f32 { least + step * a.s.fo
 /// A verse alone with its tafsir.
 fn verse_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, ix: u64) {
     let has: bool = ix < a.book.tafsir.len()
-    let lit: bool = (a.player.on && a.player.verse == ix) || a.verse == Option.Some(ix)
+    let lit: bool = (a.player.on && a.player.verse == ix && a.player.part is .None) || a.verse == Option.Some(ix)
     v.col_ix(ix, ui.Box { gap: 8.0, style: v.style(if lit { ui.Style { bg: .Some(l.tint), ..card(l, 20.0) } } else { card(l, 20.0) }) }) { mut v =>
+        v.on_click(.Do(.Pick(ix)))
+        v.describe_click_label(azkar.quran.title(ix))
         if aim(a) == ix && azkar.quran.place(ix).1 != 1 { v.reveal(a.reveal) }
         naskh(mut v, "t", a.book.numbered(ix), SIZES[a.s.font_step], l.ink)
         if azkar.quran.is_sajda(ix) { txt(mut v, "s", "موضع سجود تلاوة", 13.0, BOLD, l.gold) }
         if has { paragraph(mut v, "f", a.book.tafsir[ix], prose(a, 13.0, 1.5), l.ink) }
-        v.row("b", ui.Box { gap: 4.0 }) { mut v =>
-            button(mut v, l, "h", "استماع", .Quiet, .Recite(ix), .Hug, 13.0)
+        // What can be done with a verse waits until it is chosen, so that the page is for reading.
+        if a.verse == Option.Some(ix) { v.row("b", ui.Box { gap: 4.0 }) { mut v =>
+            button(mut v, l, "h", "استماع من هنا", .Main, .Recite(ix), .Hug, 13.0)
             button(mut v, l, "c", "نسخ الآية", .Quiet, .CopyVerse { ix, tafsir: false }, .Hug, 13.0)
             if has { button(mut v, l, "d", "نسخ الآية وتفسيرها", .Quiet, .CopyVerse { ix, tafsir: true }, .Hug, 13.0) }
-        }
+        } }
     }
 }
 
-struct Word { text: str, w: f32, verse: u64 }
+/// `at.word` is 0 for the signs between the words.
+struct Word { text: str, w: f32, verse: u64, at: azkar.hifz.At }
 
 /// Verses `from..to` as lines that fill the width, like a printed mushaf. The words are measured and
 /// each line is laid out here, because a verse must be one thing to press and to light up.
@@ -58,7 +65,10 @@ fn verses(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, from: u64, to: u64, wid
     for k in from..to {
         let t: str = a.book.numbered(k)
         if has_pause(t) { marks = true }
-        for w in t.split(" ") { if w.len() > 0 { let wide: f32 = v.measure_text(w, font) + 1.0; words.push(Word { w: wide, text: w.clone(), verse: k }) } }
+        let parts: Vec<str> = t.split(" ")
+        parts.retain { w => w.len() > 0 }
+        let said: Vec<u64> = azkar.hifz.numbers(parts, k)
+        for i in 0..parts.len() { let wide: f32 = v.measure_text(parts[i], font) + 1.0; words.push(Word { w: wide, text: parts[i].clone(), verse: k, at: azkar.hifz.At { verse: k, word: said[i] } }) }
     }
     let space: f32 = size * 0.24
     let h: f32 = size * (if marks { 2.4 } else { 2.15 })
@@ -76,22 +86,54 @@ fn verses(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, from: u64, to: u64, wid
         // Few long words in very large type would stand too far apart.
         if gap > size * 1.3 { gap = size * 1.3 }
         v.row_ix(from * 1000 + row, ui.Box { h: .Fixed(h), align: .Center }) { mut v =>
-            for k in i..end { if words[k].verse == shown && (k == 0 || words[k - 1].verse != shown) && a.leaf_from + a.reveal > 0 && azkar.quran.place(shown).1 != 1 { v.reveal(a.reveal) } }
+            // The row being said stays in sight, also within a long verse.
+            let led: bool = a.ear.heard && !(a.ear.live is .Off)
+            if led { for k in i..end { if words[k].at == a.ear.now && words[k].at.word > 0 { v.reveal(a.reveal * 10000 + from + row + 1) } } }
+            for k in i..end { if !led && words[k].verse == shown && (k == 0 || words[k - 1].verse != shown) && a.leaf_from + a.reveal > 0 && azkar.quran.place(shown).1 != 1 { v.reveal(a.reveal) } }
             let k: u64 = i
             while k < end {
                 let ix: u64 = words[k].verse
                 let stop: u64 = k
                 while stop < end && words[stop].verse == ix { stop += 1 }
-                let now: bool = a.player.on && a.player.verse == ix
+                let now: bool = a.player.on && a.player.verse == ix && a.player.part is .None
                 let bg: ui.Color = if now { ui.Color.mix_srgb(l.tint, l.gold, 0.14) } else if a.verse == Option.Some(ix) { l.tint } else { ui.Color.with_alpha(l.tint, 0.0) }
                 v.row_ix(ix, ui.Box { w: .Hug, h: .Fixed(h - 4.0), align: .Center, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if now { bg } else { ui.Color.with_alpha(l.tint, 0.75) }), radius: 7.0 }) }) { mut v =>
-                    for j in k..stop {
-                        let ink: ui.Color = if !now && (words[j].text.starts_with("\u{6DD}") || words[j].text == "۞") { l.gold } else { l.ink }
-                        let st: ui.StyleId = v.style(ui.Style { font: ui.Font { size_pt: size, face: NASKH, explicit_face: true, line_height: h - 4.0, trim_line_height: false, align: .Right }, color: .Some(ink) })
-                        v.text_box("w$j", words[j].text, .Fixed(words[j].w + (if j + 1 == end { 0.0 } else { gap })), .Fixed(h - 4.0), st)
-                    }
-                    v.on_click(.Do(.Pick(ix)))
+                    v.on_click(.Do(if a.ear.cover { azkar.app.Msg.Hint(.Some(ix)) } else { azkar.app.Msg.Pick(ix) }))
                     v.describe_click_label(azkar.quran.title(ix))
+                    for j in k..stop {
+                        let wide: f32 = words[j].w + (if j + 1 == end { 0.0 } else { gap })
+                        let at: azkar.hifz.At = words[j].at
+                        if at.word > 0 && a.hidden(at) {
+                            // Where a word is, without the word.
+                            v.row("w$j", ui.Box { w: .Fixed(wide), h: .Fixed(h - 4.0), align: .Center }) { mut v =>
+                                v.col("c", ui.Box { w: .Fixed(words[j].w), h: .Fixed(size * 0.36), style: v.style(ui.Style { bg: .Some(l.line), radius: size * 0.18 }) }) { mut v => v.spacer("s", .Fill, .Fill) }
+                            }
+                            continue
+                        }
+                        let noted: Option<bool> = if at.word > 0 { a.note_at(at) } else { .None }
+                        let slip: bool = noted == Option.Some(false)
+                        let mended: bool = noted == Option.Some(true)
+                        let once: bool = at.word > 0 && !a.ear.cover && a.slipped_at(at)
+                        let here: bool = at.word > 0 && a.ear.heard && !(a.ear.live is .Off) && a.ear.now == at
+                        let ink: ui.Color = if !now && (words[j].text.starts_with("\u{6DD}") || words[j].text == "۞") { l.gold } else if slip { care(l) } else if mended { l.green } else { l.ink }
+                        let st: ui.StyleId = v.style(ui.Style { font: ui.Font { size_pt: size, face: NASKH, explicit_face: true, line_height: h - 4.0, trim_line_height: false, align: .Right }, color: .Some(ink) })
+                        if slip || mended || here || once {
+                            // Only a box is painted behind; a text has no ground of its own.
+                            let under: ui.Color = if slip { ui.Color.with_alpha(care(l), if l.dark { 0.08 } else { 0.14 }) } else if mended { ui.Color.with_alpha(l.green, if l.dark { 0.10 } else { 0.12 }) } else if !here { ui.Color.with_alpha(l.tint, 0.0) } else if l.dark { ui.Color.with_alpha(l.gold, 0.16) } else { ui.Color.with_alpha(rgb(0xF0B429), 0.42) }
+                            v.row("w$j", ui.Box { w: .Fixed(wide), h: .Fixed(h - 4.0) }) { mut v =>
+                                v.col("c", ui.Box { w: .Fixed(words[j].w), h: .Fixed(h - 4.0), style: v.style(ui.Style { bg: .Some(under), radius: 6.0 }) }) { mut v =>
+                                    // A line under a word that was once said wrong, over the full height of the word.
+                                    v.stack("s", ui.Box { w: .Fixed(words[j].w), h: .Fixed(h - 4.0) }) { mut v =>
+                                        v.text_box("t", words[j].text, .Fixed(words[j].w), .Fixed(h - 4.0), st)
+                                        if once { v.col("l", ui.Box { w: .Fixed(words[j].w), h: .Fixed(h - 4.0) }) { mut v =>
+                                            v.spacer("g", .Fill, .Fixed(h - 7.0))
+                                            v.col("u", ui.Box { w: .Fixed(words[j].w), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(care(l), 0.55)), radius: 1.5 }) }) { mut v => v.spacer("s", .Fill, .Fill) }
+                                        } }
+                                    }
+                                }
+                            }
+                        } else { v.text_box("w$j", words[j].text, .Fixed(wide), .Fixed(h - 4.0), st) }
+                    }
                 }
                 k = stop
             }
@@ -111,24 +153,45 @@ fn sheet(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, ix: u64) {
             button(mut v, l, "d", "نسخ مع التفسير", .Quiet, .CopyVerse { ix, tafsir: true }, .Hug, 13.0)
             icon_button(mut v, l, "x", .Close, "إغلاق", .Quiet, .Pick(ix), 32.0)
         }
+        for i in 0..a.s.slips.len() { if a.s.slips[i].verse == ix.to_i64() { v.row_ix(i, ui.Box { h: .Fixed(24.0) }) { mut v => line(mut v, "s", slipped(a, a.s.slips[i]), 13.5, UI, care(l)) } } }
         if ix < a.book.tafsir.len() {
             let size: f32 = prose(a, 14.0, 1.0)
             let body: str = "${if azkar.quran.is_sajda(ix) { "موضع سجود تلاوة. " } else { "" }}التفسير الميسر: ${a.book.tafsir[ix]}"
-            v.scroll("s$ix", ui.Box { h: .Fixed(if body.len() < 260 || v.height() < 700.0 { size * 4.0 } else { size * 7.4 }), pad: ui.Insets { right: 16.0 }, style: rail(mut v, l) }) { mut v => paragraph(mut v, "f", body, size, l.ink) }
+            // As tall as its text, up to four lines, or two in a low window.
+            let room: f32 = v.width() - (if a.s.wide { 0.0 } else { SIDE }) - 2.0 * M - 16.0
+            let need: f32 = v.measure_text(body, ui.Font { size_pt: size, face: UI, explicit_face: true }) * 1.06 / room
+            let most: f32 = if v.height() < 700.0 { 2.0 } else { 4.0 }
+            let lines: f32 = if need <= 1.0 { 1.0 } else if need <= 2.0 { 2.0 } else if need <= 3.0 && most > 3.0 { 3.0 } else { most }
+            v.scroll("s$ix", ui.Box { h: .Fixed(size * 1.85 * lines + 4.0), pad: ui.Insets { right: 16.0 }, style: rail(mut v, l) }) { mut v => paragraph(mut v, "f", body, size, l.ink) }
         }
     }
 }
 
-/// All the surahs, beside the page.
-fn surah_list(l: Look, mut v: ui.View<Ev>, here: u64) {
-    v.scroll("surahs", ui.Box { w: .Fixed(LIST_W), h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, right: 14.0, top: 10.0, bottom: 10.0 }, style: v.style(ui.Style { bg: .Some(l.side), color: .Some(l.soft) }) }) { mut v =>
-        for i in 0..114 {
-            let on: bool = i + 1 == here
-            v.row_ix(i, ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { ui.Color.with_alpha(l.tint, 0.0) }), hover_bg: .Some(if on { l.tint } else { l.raised }), radius: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
-                if on { v.reveal(here, 1) }
-                v.text_box("k", azkar.ar.num(i + 1), .Fixed(26.0), .Fixed(20.0), v.style(ui.Style { font: ui.Font.aligned(12.0, UI, .Center), color: .Some(l.soft) }))
-                line(mut v, "n", azkar.content.SURAHS[i].name, 14.0, if on { BOLD } else { UI }, if on { l.green } else { l.ink })
-                v.on_click(.Do(.Surah(i)))
+/// Beside the page: a search that takes a surah, a page, a juz or a verse, and all the surahs.
+fn surah_list(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, here: u64) {
+    v.col("go", ui.Box { w: .Fixed(LIST_W), h: .Fill, style: v.style(ui.Style { bg: .Some(l.side) }) }) { mut v =>
+        v.col("find", ui.Box { pad: ui.Insets { left: 14.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => field(mut v, l, a, azkar.app.F_GOTO, "سورة أو صفحة أو آية", .Fill, false) }
+        v.scroll("surahs", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets { left: 14.0, right: 10.0, bottom: 10.0 }, style: v.style(ui.Style { color: .Some(l.soft) }) }) { mut v =>
+            if a.fields[azkar.app.F_GOTO].trim().len() > 0 {
+                if a.goto_found.len() == 0 { txt(mut v, "none", "لا نتائج. جرّب «البقرة ٢٥٥» أو رقم صفحة.", 13.0, UI, l.soft) }
+                for i in 0..a.goto_found.len() {
+                    let f: azkar.quran.Found = a.goto_found[i]
+                    let name: str = match f { .Surah(s) => "سورة ${azkar.content.SURAHS[s].name}", .Page(p) => "الصفحة ${n(p)}", .Juz(j) => "الجزء ${n(j)}", .Verse(x) => "${azkar.content.SURAHS[azkar.quran.place(x).0 - 1].name} ${azkar.ar.num(azkar.quran.place(x).1)}" }
+                    v.row_ix(200 + i, ui.Box { h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { hover_bg: .Some(l.raised), radius: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+                        v.on_click(.Do(leads(f)))
+                        line(mut v, "n", name, 14.0, UI, l.ink)
+                    }
+                }
+                return
+            }
+            for i in 0..114 {
+                let on: bool = i + 1 == here
+                v.row_ix(i, ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { ui.Color.with_alpha(l.tint, 0.0) }), hover_bg: .Some(if on { l.tint } else { l.raised }), radius: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                    v.on_click(.Do(.Surah(i)))
+                    if on { v.reveal(here, 1) }
+                    v.text_box("k", azkar.ar.num(i + 1), .Fixed(26.0), .Fixed(20.0), v.style(ui.Style { font: ui.Font.aligned(12.0, UI, .Center), color: .Some(l.soft) }))
+                    line(mut v, "n", azkar.content.SURAHS[i].name, 14.0, if on { BOLD } else { UI }, if on { l.green } else { l.ink })
+                }
             }
         }
     }
@@ -138,6 +201,13 @@ fn surah_list(l: Look, mut v: ui.View<Ev>, here: u64) {
 fn slider(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, w: f32) {
     let page: i64 = if a.sliding > 0 { a.sliding } else { a.s.leaf }
     v.stack("slider", ui.Box { w: .Fixed(w), h: .Fixed(26.0) }) { mut v =>
+        v.on_drag { e =>
+            if e.kind is .Cancel { return .Some(Ev.Do(.Slide(0))) }
+            let at: f32 = 1.0 - (e.x - e.rect.x - 9.0) / (e.rect.w - 18.0)
+            let k: f32 = if at < 0.0 { 0.0 } else if at > 1.0 { 1.0 } else { at }
+            let to: i64 = 1 + std.f32.round(k * 603.0).to_i64()
+            .Some(Ev.Do(if e.kind is .End { azkar.app.Msg.Leaf(to) } else { azkar.app.Msg.Slide(to) }))
+        }
         let part: f32 = (page - 1).to_f32() / 603.0
         let green: ui.Color = l.green
         let track: ui.Color = l.line
@@ -148,13 +218,6 @@ fn slider(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, w: f32) {
             c.line(pt(x, 13.0), pt(w - 9.0, 13.0), ui.canvas.StrokeStyle { width: 4.0, ink: green })
             disc(mut c, x, 13.0, if held { 9.0 } else { 7.0 }, green)
         }
-        v.on_drag { e =>
-            if e.kind is .Cancel { return .Some(Ev.Do(.Slide(0))) }
-            let at: f32 = 1.0 - (e.x - e.rect.x - 9.0) / (e.rect.w - 18.0)
-            let k: f32 = if at < 0.0 { 0.0 } else if at > 1.0 { 1.0 } else { at }
-            let to: i64 = 1 + std.f32.round(k * 603.0).to_i64()
-            .Some(Ev.Do(if e.kind is .End { azkar.app.Msg.Leaf(to) } else { azkar.app.Msg.Slide(to) }))
-        }
         v.describe_range(page.to_f32(), 1.0, 604.0, true, true)
     }
 }
@@ -164,37 +227,59 @@ fn mushaf(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     // Forward is to the left, as the text runs.
     v.key(.Left, ui.Mods {}, .Do(.Turn(1)))
     v.key(.Right, ui.Mods {}, .Do(.Turn(-1)))
-    v.key(.Escape, ui.Mods {}, .Do(if a.verse is .Some(x) { azkar.app.Msg.Pick(x) } else if a.s.wide { azkar.app.Msg.Set { knob: .Wide, to: 0 } } else { azkar.app.Msg.Go(.Quran) }))
+    v.key(.Escape, ui.Mods {}, .Do(if !(a.ear.live is .Off) { azkar.app.Msg.Hush } else if a.ear.asking { azkar.app.Msg.AskEar(false) } else if a.ear.cover || a.ear.over { azkar.app.Msg.Cover(false) } else if a.goto_open { azkar.app.Msg.Goto(false) } else if a.verse is .Some(x) { azkar.app.Msg.Pick(x) } else if a.s.wide { azkar.app.Msg.Set { knob: .Wide, to: 0 } } else { azkar.app.Msg.Go(.Quran) }))
     let page: i64 = a.s.leaf
     let r: (u64, u64) = azkar.quran.on_page(page)
-    v.key(.Space, ui.Mods {}, .Do(if a.player.on { azkar.app.Msg.ReciteToggle } else { azkar.app.Msg.Recite(a.verse ?? a.leaf_from) }))
+    // Scrolled past its end, by the wheel or a key, the page is turned.
+    v.key(.PageDown, ui.Mods { opt: true }, .Do(.Turn(1)))
+    v.key(.PageUp, ui.Mods { opt: true }, .Do(.Turn(-1)))
+    v.key(.Space, ui.Mods {}, .Do(if a.ear.halt.on { if a.ear.halt.reading { azkar.app.Msg.ReciteStop } else { azkar.app.Msg.RightReading } } else if a.ear.cover { azkar.app.Msg.Hint(.None) } else if a.player.on { azkar.app.Msg.ReciteToggle } else { azkar.app.Msg.Recite(a.verse ?? a.leaf_from) }))
     let marked: bool = a.s.bookmarks.contains(page)
     let room: f32 = v.width() - (if a.s.wide { 0.0 } else { SIDE })
     let roomy: bool = room > 860.0
-    let list: bool = roomy && a.s.side_list
+    let list: bool = if roomy { a.s.side_list } else { a.goto_open }
+    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .Do(.Goto(!list)))
+    let named: bool = room > 840.0
     if list { room -= LIST_W }
-    v.row("bar", ui.Box { gap: 6.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: M, right: M, top: 10.0, bottom: 6.0 } }) { mut v =>
-        v.row("r", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            button(mut v, l, "back", "الفهرس", .Plain, .Go(.Quran))
-            if roomy { button(mut v, l, "list", if a.s.side_list { "إخفاء السور" } else { "قائمة السور" }, .Quiet, .Set { knob: .SideList, to: if a.s.side_list { 0 } else { 1 } }) }
+    v.row("bar", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: M, right: M, top: 9.0, bottom: 5.0 } }) { mut v =>
+        button(mut v, l, "back", "الفهرس", .Plain, .Go(.Quran), .Hug, 13.5)
+        icon_button(mut v, l, "list", .List, "قائمة السور والبحث", if list { .Plain } else { .Quiet }, .Goto(!list))
+        let at: u64 = if a.ear.cover { 2 } else if a.s.tafsir { 1 } else { 0 }
+        choices(mut v, l, "mode", ["قراءة", "تفسير", "تسميع"], at) { i => if i == 2 { azkar.app.Msg.Cover(true) } else { azkar.app.Msg.Set { knob: .Tafsir, to: i.to_i64() } } }
+        // A picture says what it is when the pointer is on it.
+        let over: ui.Id = v.hovered()
+        let home: ui.Id = v.scope_id()
+        let tip: str = if a.s.wide { "سورة ${surahs_on(page, a.leaf_from)}" } else { "" }
+        for x in [("list", "بحث وانتقال"), ("hear", "استماع"), ("mic", if a.ear.live is .Off { "اقرأ، ويُصحَّح لك" } else { "إنهاء الاستماع" }), ("mark", if marked { "إزالة العلامة" } else { "علامة" }), ("small", "خط أصغر"), ("big", "خط أكبر"), ("wide", if a.s.wide { "إنهاء الملء" } else { "ملء النافذة" })] { if over == home.child(x.0) { tip = x.1.clone() } }
+        line(mut v, "tip", tip, 13.0, if a.s.wide { BOLD } else { UI }, if a.s.wide { l.green } else { l.soft }, if a.s.wide { .Center } else { .Left })
+        if !a.player.on && !a.ear.cover { icon_button(mut v, l, "hear", .Play, "استماع", .Plain, .Recite(a.verse ?? a.leaf_from)) }
+        if !a.ear.cover {
+            let off: bool = a.ear.live is .Off
+            let go: azkar.app.Msg = if off { .Listen(.Follow) } else { .Hush }
+            if named {
+                // With its name, where there is room for it.
+                let bg: ui.Color = if off { l.raised } else { l.green }
+                v.row("mic", ui.Box { w: .Hug, h: .Fixed(36.0), gap: 7.0, align: .Center, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(ui.Color.mix_srgb(bg, l.ink, 0.1)), radius: 18.0, pad: ui.Insets.xy(13.0, 0.0) }) }) { mut v =>
+                    v.on_click(.Do(go.clone()))
+                    v.describe_click_label("اقرأ، ويُصحَّح لك")
+                    icon(mut v, "i", .Mic, 17.0, if off { l.ink } else { l.on_green })
+                    txt(mut v, "t", "صحّح قراءتي", 13.5, if off { UI } else { BOLD }, if off { l.ink } else { l.on_green })
+                }
+            } else { icon_button(mut v, l, "mic", .Mic, "اقرأ، ويُصحَّح لك", if off { .Plain } else { .Chosen }, go.clone()) }
         }
-        if a.s.wide { line(mut v, "t", "سورة ${surahs_on(page, a.leaf_from)}", 16.0, BOLD, l.green, .Center) }
-        v.row("l", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            if !a.player.on { button(mut v, l, "hear", "استماع", .Plain, .Recite(a.verse ?? a.leaf_from)) }
-            button(mut v, l, "tafsir", "التفسير", if a.s.tafsir { .Chosen } else { .Plain }, .Set { knob: .Tafsir, to: if a.s.tafsir { 0 } else { 1 } })
-            button(mut v, l, "mark", if marked { "إزالة العلامة" } else { "إضافة علامة" }, .Quiet, .Bookmark(page))
-            sizer(a, l, mut v)
-            button(mut v, l, "wide", if a.s.wide { "إنهاء العرض الكامل" } else { "عرض كامل" }, .Quiet, .Set { knob: .Wide, to: if a.s.wide { 0 } else { 1 } })
-        }
+        icon_button(mut v, l, "mark", if marked { .MarkFull } else { .Mark }, if marked { "إزالة العلامة" } else { "إضافة علامة" }, .Quiet, .Bookmark(page))
+        button(mut v, l, "small", "أ−", .Quiet, .Set { knob: .FontStep, to: a.s.font_step.to_i64() - 1 }, .Fixed(38.0))
+        button(mut v, l, "big", "أ+", .Quiet, .Set { knob: .FontStep, to: if a.s.font_step < 5 { a.s.font_step.to_i64() + 1 } else { 5 } }, .Fixed(38.0))
+        icon_button(mut v, l, "wide", .Full, if a.s.wide { "إنهاء ملء النافذة" } else { "ملء النافذة" }, if a.s.wide { .Plain } else { .Quiet }, .Set { knob: .Wide, to: if a.s.wide { 0 } else { 1 } })
     }
     v.row("leaf", ui.Box { h: .Fill }) { mut v =>
-        if list { surah_list(l, mut v, azkar.quran.place(aim(a)).0) }
+        if list { surah_list(a, l, mut v, azkar.quran.place(aim(a)).0) }
         v.scroll("leaf-$page-${a.s.tafsir}", ui.Box { h: .Fill, pad: ui.Insets { left: M, right: M, top: 8.0, bottom: 16.0 }, style: rail(mut v, l) }) { mut v => v.row("mid", ui.Box { justify: .Center }) { mut v => v.col("in", ui.Box { gap: 14.0, max_w: LEAF_W }) { mut v =>
             if a.book.verses.len() == 0 {
                 txt(mut v, "none", if a.book_tried { "تعذر فتح ملف المصحف. تأكد من بقاء مجلد assets كاملًا بجانب البرنامج." } else { "يُفتح المصحف…" }, 16.0, UI, l.soft)
                 return
             }
-            let to_head: u64 = if azkar.quran.place(aim(a)).1 == 1 && aim(a) > r.0 { a.reveal } else { 0 }
+            let to_head: u64 = if a.ear.heard && !(a.ear.live is .Off) { 0 } else if azkar.quran.place(aim(a)).1 == 1 && aim(a) > r.0 { a.reveal } else { 0 }
             if a.s.tafsir && a.book.tafsir.len() > 0 {
                 for i in r.0..r.1 {
                     let p: (u64, u64) = azkar.quran.place(i)
@@ -218,10 +303,14 @@ fn mushaf(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
             }
         } } }
     }
-    if a.verse is .Some(ix) && !a.s.tafsir { sheet(a, l, mut v, ix) }
-    v.row("foot", ui.Box { h: .Fixed(66.0), gap: 16.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(M, 0.0) }) { mut v =>
-        button(mut v, l, "prev", "السابقة", .Plain, .Turn(-1), .Fixed(96.0))
-        let w: f32 = v.width() - (if a.s.wide { 0.0 } else { SIDE }) - 2.0 * M - 2.0 * 112.0
+    if a.ear.asking {
+        let st: ui.StyleId = panel(mut v, l)
+        let w: f32 = v.width() - (if a.s.wide { 0.0 } else { SIDE }) - 2.0 * M
+        ask_ear(a, l, mut v, st, w)
+    } else if a.ear.cover { heart(a, l, mut v) } else if a.ear.halt.on { halted(a, l, mut v) } else if !(a.ear.live is .Off) { follow_bar(a, l, mut v) } else if a.ear.over { read_out(a, l, mut v) } else if a.verse is .Some(ix) && !a.s.tafsir { sheet(a, l, mut v, ix) }
+    v.row("foot", ui.Box { h: .Fixed(58.0), gap: 14.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(M, 0.0) }) { mut v =>
+        icon_button(mut v, l, "prev", .Right, "الصفحة السابقة", .Plain, .Turn(-1), 42.0)
+        let w: f32 = v.width() - (if a.s.wide { 0.0 } else { SIDE }) - 2.0 * M - 2.0 * 56.0
         v.col("mid", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
             slider(a, l, mut v, w)
             let more: i64 = page - a.khatmah.page
@@ -230,14 +319,14 @@ fn mushaf(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
                     txt(mut v, "n", "سورة ${surahs_on(page, a.leaf_from)} · ${page_line(page)}", 13.5, UI, l.soft)
                     if more > 0 && more <= 60 {
                         v.row("wird", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, style: v.style(ui.Style { hover_bg: .Some(l.raised), radius: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
-                            txt(mut v, "t", "سجّل القراءة حتى هنا", 13.0, UI, l.green)
                             v.on_click(.Do(.Pages(more)))
+                            txt(mut v, "t", "سجّل القراءة حتى هنا", 13.0, UI, l.green)
                         }
                     }
                 }
             }
         }
-        button(mut v, l, "next", "التالية", .Main, .Turn(1), .Fixed(96.0))
+        icon_button(mut v, l, "next", .Left, "الصفحة التالية", .Main, .Turn(1), 42.0)
     }
 }
 
@@ -255,9 +344,9 @@ fn player_bar(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         icon_button(mut v, l, "prev", .Right, "الآية السابقة", .Quiet, .ReciteStep(-1))
         icon_button(mut v, l, "next", .Left, "الآية التالية", .Quiet, .ReciteStep(1))
         v.col("w", ui.Box {}) { mut v =>
+            v.on_click(.Do(.Verse(p.verse)))
             line(mut v, "t", azkar.quran.title(p.verse), 14.5, BOLD, l.ink)
             line(mut v, "a", if p.waiting { "${progress(a)} · ${azkar.recite.RECITERS[a.s.reciter].name}" } else { "${azkar.recite.RECITERS[a.s.reciter].name}، ${azkar.recite.RECITERS[a.s.reciter].style}" }, 12.5, UI, l.soft)
-            v.on_click(.Do(.Verse(p.verse)))
         }
         let next: u64 = 0
         for i in 0..5 { if azkar.recite.REPEATS[i] == a.s.repeat { next = (i + 1) % 5 } }
@@ -272,11 +361,18 @@ fn recitations(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let who: view azkar.recite.Reciter = azkar.recite.RECITERS[a.s.reciter]
     let here: u64 = a.surahs_here()
     v.col("who", ui.Box { gap: 10.0, style: v.style(card(l)) }) { mut v =>
-        heading(mut v, l, "h", "القارئ")
-        v.grid("g", ui.Box { gap: 6.0 }, [.Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
+        v.row("top", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.col("w", ui.Box { gap: 1.0 }) { mut v =>
+                heading(mut v, l, "h", who.name)
+                txt(mut v, "a", "${who.style} · المصحف كاملًا ${azkar.recite.size(who.mb)}", 13.5, UI, l.soft)
+            }
+            button(mut v, l, "more", if a.reciters_open { "إخفاء القراء" } else { "تغيير القارئ" }, .Plain, .ReciterList(!a.reciters_open))
+        }
+        if a.reciters_open { v.grid("g", ui.Box { gap: 6.0 }, [.Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
             for i in 0..azkar.recite.RECITERS.len() {
                 let on: bool = i == a.s.reciter
                 v.row_ix(i, ui.Box { h: .Fixed(52.0), gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.raised }), hover_bg: .Some(ui.Color.mix_srgb(l.raised, l.ink, 0.08)), radius: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+                    v.on_click(.Do(.Reciter(i)))
                     let ink: ui.Color = if on { l.green } else { l.soft }
                     v.canvas("dot", ui.Size { w: 18.0, h: 18.0 }) { mut c, _t =>
                         c.arc(pt(9.0, 9.0), 7.2, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.7, ink })
@@ -286,16 +382,15 @@ fn recitations(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
                         line(mut v, "n", azkar.recite.RECITERS[i].name, 14.0, if on { BOLD } else { UI }, l.ink)
                         line(mut v, "a", "${azkar.recite.RECITERS[i].style} · ${azkar.recite.size(azkar.recite.RECITERS[i].mb)}", 12.5, UI, l.soft)
                     }
-                    v.on_click(.Do(.Reciter(i)))
                 }
             }
-        }
+        } }
         txt(mut v, "src", "التلاوات من موقع EveryAyah.com، وتُنزَّل مرة واحدة ثم تعمل دون إنترنت. اضغط «استماع» عند أي آية فتُنزَّل سورتها وحدها، أو نزّل ما تريد من القائمة.", 13.0, UI, l.soft)
     }
     v.col("have", ui.Box { gap: 10.0, style: v.style(card(l)) }) { mut v =>
         v.row("top", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.col("w", ui.Box { gap: 1.0 }) { mut v =>
-                heading(mut v, l, "h", "سور الشيخ ${who.name}")
+                heading(mut v, l, "h", "السور")
                 txt(mut v, "n", if here == 114 { "المصحف كاملًا على جهازك" } else { "على جهازك ${azkar.ar.num(here)} من ${azkar.ar.num(114)} سورة" }, 13.5, UI, l.soft)
             }
             if a.queue.len() > 0 || a.job is .Surah { .. } { button(mut v, l, "stop", "إيقاف التنزيل", .Plain, .StopGet) } else if here < 114 {
@@ -330,4 +425,5 @@ fn recitations(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         }
         setting(mut v, l, "end", "بعد نهاية السورة", "") { mut v => choices(mut v, l, "c", azkar.recite.ENDS, a.s.after_surah) { i => azkar.app.Msg.Set { knob: .AfterSurah, to: i.to_i64() } } }
     }
+    ear_card(a, l, mut v)
 }

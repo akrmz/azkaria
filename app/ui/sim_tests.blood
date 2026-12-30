@@ -34,7 +34,7 @@ priv fn tally(lines: Vec<str>, start: str) -> u64 {
 const EVE: i64 = 1776978000
 
 test "a full day across midnight and a daylight-saving change: five adhans, once each" {
-    provide { std.sys.Clock.Test, std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+    provide { std.sys.Clock.Test, std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
         let zero: i64 = (std.sys.Clock.wall().ns / 1000000000)
         let a: App = load(dirs(), EVE, 7200)
         beat(mut a, dirs(), EVE, 7200)
@@ -58,7 +58,7 @@ test "a full day across midnight and a daylight-saving change: five adhans, once
 }
 
 test "restarting the app inside the adhan minute does not repeat it" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
         let a: App = load(dirs(), EVE, 7200)
         let at: i64 = a.next_prayer().at
         beat(mut a, dirs(), at + 1, 10800)
@@ -72,7 +72,7 @@ test "restarting the app inside the adhan minute does not repeat it" {
 }
 
 test "progress, tasbih and settings survive a restart; a new day starts fresh" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.AudioPlayer.Silent, azkar.host.Notifier.Silent, azkar.host.Desktop.Silent } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, azkar.host.AudioPlayer.Silent, azkar.host.Notifier.Silent, azkar.host.Desktop.Silent } {
         let a: App = load(dirs(), EVE, 7200)
         a.update(.OpenCat(0))
         for _ in 0..a.reading.len() * 101 { if !a.is_finished(0) { a.update(.Count) } }
@@ -93,7 +93,7 @@ test "progress, tasbih and settings survive a restart; a new day starts fresh" {
 }
 
 test "do not disturb holds the adhan back and shows it late and silent" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
         let a: App = load(dirs(), EVE, 7200)
         beat(mut a, dirs(), EVE, 7200)
         let fajr: i64 = a.tomorrow.at[0]
@@ -127,7 +127,7 @@ layer Resting: azkar.host.Desktop {
 }
 
 test "a card under the pointer stays; own recordings, targets and the pill's place are kept" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Resting } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Resting } {
         std.sys.Fs.make_dir_all("C:/music")?
         std.sys.Fs.write_atomic("C:/music/My zikr.MP3", std.bytes.of_str("sound"))?
         let a: App = load(dirs(), EVE + 7200, 10800)
@@ -153,7 +153,7 @@ test "a card under the pointer stays; own recordings, targets and the pill's pla
 
 test "a day on a failing disk with crashes: no crash, no adhan twice, no count lost once saved" {
     verify.property(seed: 0x24, trials: 12) { mut t =>
-        provide { std.sim.SimDisk(), std.sys.SimFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
+        provide { std.sim.SimDisk(), std.sys.SimFs, azkar.store.Storage.Disk(ROOT.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, azkar.host.Desktop.Silent } {
             let now: i64 = EVE + 20000
             let a: App = load(dirs(), now, 10800)
             let floor: i64 = 0

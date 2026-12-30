@@ -1,0 +1,383 @@
+/// What the user sees of the listening: the question before the download, saying a passage by heart,
+/// following along, finding a verse by voice, and the verses to look at again.
+namespace azkar.view
+
+/// For what should be looked at again. Not an alarm: a word to go back to.
+fn care(l: Look) -> ui.Color { rgb(if l.dark { 0xF0A58E } else { 0x9C3B1F }) }
+
+const SLIPS: [str; 7] = ["سُمعت كلمة أخرى", "لم تُسمع", "سُمعت زيادة عندها", "لم تُسمع الآية", "سُمعت بتشكيل آخر", "سُمع حرف منها كحرف آخر", "راجع"]
+fn slip(s: azkar.hifz.Slip) -> str { SLIPS[match s { .Wrong => 0u64, .Missing => 1, .Added => 2, .Skipped => 3, .Vowel => 4, .Letter => 5, .Tajweed => 6 }].clone() }
+
+/// What to do at a slip.
+const AT_SLIP: [str; 3] = ["قف عند الخطأ", "علّمه وأكمل", "تابع فقط"]
+
+/// How strictly the reading is judged, and what that means.
+const CARES: [str; 3] = ["ميسّر", "معتدل", "دقيق"]
+const CARE_IS: [str; 3] = ["الكلمة الخطأ الواضحة فقط، للمبتدئ والقراءة السريعة", "الكلمة وتشكيلها، والحرف إن كان خطؤه واضحًا", "ويقف عند التجويد أيضًا: المد والغنة والشدة والقلقلة"]
+
+/// The words of the page around one of them: up to `most` before it, itself, and up to `most` after it.
+/// Of a verse left out, its beginning.
+fn around(a: azkar.app.App, n: azkar.hifz.Note, most: u64) -> (str, str, str) {
+    if n.at.verse >= a.book.verses.len() { return ("", "", "") }
+    let words: Vec<str> = a.book.text(n.at.verse).split(" ")
+    let k: Vec<u64> = azkar.hifz.numbers(words, n.at.verse)
+    let long: u64 = if n.slip is .Skipped { 4 } else { 0 }
+    let before: str = ""
+    let it: str = ""
+    let past: str = ""
+    for i in 0..k.len() {
+        // A sign goes with the word it follows.
+        let at: u64 = if k[i] > 0 || i == 0 { k[i] } else { k[i - 1] }
+        if at == 0 { continue }
+        if at < n.at.word && at + most >= n.at.word { before.push(words[i]); before.push(" ") }
+        else if at >= n.at.word && at <= n.at.word + long { if it.len() > 0 { it.push(" ") }; it.push(words[i]) }
+        else if at > n.at.word + long && at <= n.at.word + long + most { past.push(" "); past.push(words[i]) }
+    }
+    (before, it, past)
+}
+
+/// One of the two readings, with its name over it.
+fn reading_box(l: Look, mut v: ui.View<Ev>, key: str, name: str, ink: ui.Color, before: str, it: str, past: str, mushaf: bool = true) {
+    // What was heard is no text of the mushaf, and does not look like it.
+    let size: f32 = if mushaf { 25.0 } else { 19.0 }
+    let face: u8 = if mushaf { NASKH } else { UI }
+    let font: ui.Font = ui.Font { size_pt: size, face, explicit_face: true, line_height: 56.0, trim_line_height: false, align: .Right }
+    let bold: ui.Font = ui.Font { size_pt: size, face, explicit_face: true }
+    v.col(key, ui.Box { gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.with_alpha(ink, if l.dark { 0.10 } else { 0.08 })), radius: 12.0, pad: ui.Insets.xy(14.0, 6.0) }) }) { mut v =>
+        line(mut v, "n", name, 12.5, BOLD, ink)
+        v.row("w", ui.Box { h: .Fixed(56.0), align: .Center }) { mut v =>
+            for x in [("b", before.clone(), false), ("i", it.clone(), true), ("p", past.clone(), false)] {
+                if x.1.len() == 0 { continue }
+                let w: f32 = v.measure_text(x.1, bold) + 3.0
+                v.text_box(x.0, x.1, .Fixed(w), .Fixed(56.0), v.style(ui.Style { font, color: .Some(if x.2 { ink } else { l.soft }) }))
+            }
+            v.spacer("s", .Fill, .Fixed(1.0))
+        }
+    }
+}
+
+/// Stopped at a slip: what was wrong, the right reading beside what was heard, and how to go on.
+fn halted(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let h: view azkar.app.Halt = a.ear.halt
+    let low: bool = v.height() < 700.0
+    let what: str = match h.note.slip { .Wrong => "سُمعت كلمة مكان أخرى", .Missing => "كلمة لم تُسمع", .Added => "زيادة قبل هذه الكلمة", .Skipped => "آية لم تُسمع", .Vowel => "تشكيل الكلمة", .Letter => "حرف سُمع كحرف آخر", .Tajweed => "راجع ${h.note.said}" }
+    let w: (str, str, str) = around(a, h.note, if low { 1 } else { 2 })
+    v.col("halt", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(l.card), border_w: 1.5, border: .Some(ui.Color.with_alpha(care(l), 0.55)), pad: ui.Insets.xy(M, 10.0) }) }) { mut v =>
+        v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if !h.reading { meter(a, l, mut v) }
+            v.col("w", ui.Box {}) { mut v =>
+                line(mut v, "t", "$what · ${place(h.note.at.verse)}", 15.5, BOLD, care(l))
+                let say: str = if h.reading { if a.player.waiting { "تُنزَّل تلاوة الآية…" } else if h.verse { "استمع إلى الآية، ثم اقرأ" } else { "استمع إلى الكلمة، ثم قلها" } }
+                    else if h.note.slip is .Tajweed { "استمع إلى الكلمة ثم قلها، ثم نكمل" }
+                    else if h.note.slip is .Skipped { "أعد الآية من أولها، ومتى صحّت أكملنا معك" }
+                    else if h.tries > 0 { "لم تُسمع صحيحة بعد. قل الكلمة وحدها بتمهّل" }
+                    else { "قل الكلمة وحدها أو أعد الآية، ثم نكمل" }
+                line(mut v, "a", say, 13.5, UI, l.ink)
+            }
+            button(mut v, l, "hear", if h.reading { "أوقف التلاوة" } else if h.note.slip is .Skipped { "أسمعني الآية" } else if v.width() < 980.0 { "أسمعني" } else { "أسمعني الكلمة" }, .Main, if h.reading { azkar.app.Msg.ReciteStop } else { azkar.app.Msg.RightReading }, .Hug, 13.5)
+            if !h.reading && !(h.note.slip is .Skipped) { button(mut v, l, "verse", if v.width() < 980.0 { "الآية" } else { "الآية كاملة" }, .Plain, .RightVerse, .Hug, 13.5) }
+            button(mut v, l, "pass", "تجاوز", .Plain, .Pass, .Hug, 13.5)
+            button(mut v, l, "none", "لم أخطئ", .Quiet, .NoSlip, .Hug, 13.5)
+            icon_button(mut v, l, "x", .Close, "إنهاء الاستماع", .Quiet, .Hush, 32.0)
+        }
+        v.row("two", ui.Box { gap: 10.0 }) { mut v =>
+            reading_box(l, mut v, "right", "الصواب", l.green, w.0, w.1, w.2)
+            let heard: str = if h.note.slip is .Skipped { "لم تُسمع" } else if h.note.slip is .Missing { "……" } else if h.said.len() > 0 { h.said.clone() } else { "كلمة لم تتضح" }
+            if !(h.note.slip is .Skipped) && !(h.note.slip is .Tajweed) { reading_box(l, mut v, "heard", if h.note.slip is .Added { "الزيادة التي سُمعت" } else { "ما سُمع" }, care(l), if h.note.slip is .Added { "" } else { w.0 }, heard, if h.note.slip is .Added { "" } else { w.2 }, false) }
+        }
+    }
+}
+
+/// How loud the voice is.
+fn meter(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let on: bool = a.ear.live is .On
+    let k: f32 = v.spring("level", if on { a.ear.level.to_f32() / 100.0 } else { 0.0 }, motion.SNAP)
+    let ink: ui.Color = if on { l.green } else { l.soft }
+    v.canvas("meter", ui.Size { w: 34.0, h: 30.0 }) { mut c, _t =>
+        for i in 0..5 {
+            // The middle is the tallest.
+            let part: f32 = match i { 0 | 4 => 0.45f32, 1 | 3 => 0.75, _ => 1.0 }
+            let h: f32 = 4.0 + 22.0 * part * k
+            let x: f32 = 5.0 + 6.0 * i.to_f32()
+            c.line(pt(x, 15.0 - h / 2.0), pt(x, 15.0 + h / 2.0), ui.canvas.StrokeStyle { width: 3.0, ink })
+        }
+    }
+}
+
+/// What the listening is at, in words.
+fn hearing_line(a: azkar.app.App, idle: str) -> str {
+    match a.ear.live {
+        .Starting | .Off => "يتهيأ للاستماع…",
+        .Ending => "تُراجع آخر الكلمات…",
+        .On => if a.ear.quiet > 30 { "لا يصل صوت. اقترب من الميكروفون أو ارفع صوتك" } else if a.ear.slower > a.now { "اقرأ أبطأ قليلًا، ليتضح تشكيل الكلمات" } else { idle.clone() },
+    }
+}
+
+fn panel(mut v: ui.View<Ev>, l: Look) -> ui.StyleId { v.style(ui.Style { bg: .Some(l.card), border_w: 1.0, border: .Some(l.line), pad: ui.Insets.xy(M, 12.0) }) }
+
+/// Asked once, before the voice model is downloaded.
+fn ask_ear(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, style: ui.StyleId, room: f32) {
+    let on: bool = a.job is .Ear
+    v.col("ask", ui.Box { gap: 8.0, style }) { mut v =>
+        txt(mut v, "t", "التعرّف على تلاوتك", 16.0, BOLD, l.ink)
+        txt(mut v, "a", "يحتاج إلى ملف حجمه ${azkar.recite.size(azkar.app.EAR_BYTES / 1000000)} يُنزَّل مرة واحدة من GitHub وHugging Face، ثم يعمل دون إنترنت. صوتك يُسمع على جهازك وحده: لا يُحفظ ولا يُرسل.", 13.5, UI, l.soft)
+        if on { bar(mut v, l, "bar", a.got.bytes.to_f32() / azkar.app.EAR_BYTES.to_f32(), room) }
+        v.row("b", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if on {
+                txt(mut v, "p", "يُنزَّل الآن: ${azkar.ar.num(a.got.bytes * 100 / azkar.app.EAR_BYTES)}٪", 13.5, BOLD, l.green)
+                button(mut v, l, "stop", "إيقاف التنزيل", .Plain, .StopGet, .Hug, 13.5)
+            } else {
+                button(mut v, l, "get", "تنزيل", .Main, .GetEar, .Hug, 13.5)
+                button(mut v, l, "no", "لاحقًا", .Quiet, .AskEar(false), .Hug, 13.5)
+            }
+        }
+    }
+}
+
+/// `من الآية ٥ إلى الآية ١٢`
+fn passage(a: azkar.app.App) -> str {
+    let f: (u64, u64) = azkar.quran.place(a.ear.from)
+    let t: (u64, u64) = azkar.quran.place(a.ear.to)
+    if a.ear.from == a.ear.to { return "سورة ${azkar.content.SURAHS[f.0 - 1].name}، الآية ${azkar.ar.num(f.1)}" }
+    if f.0 == t.0 { return "سورة ${azkar.content.SURAHS[f.0 - 1].name}، من الآية ${azkar.ar.num(f.1)} إلى ${azkar.ar.num(t.1)}" }
+    "من ${azkar.content.SURAHS[f.0 - 1].name} ${azkar.ar.num(f.1)} إلى ${azkar.content.SURAHS[t.0 - 1].name} ${azkar.ar.num(t.1)}"
+}
+
+fn place(verse: u64) -> str { let p: (u64, u64) = azkar.quran.place(verse); "الآية ${azkar.ar.num(p.1)} من ${azkar.content.SURAHS[p.0 - 1].name}" }
+
+fn hinted(a: azkar.app.App) -> str { if a.ear.hints == 0 { "" } else { "، وأظهرت ${azkar.ar.counted(a.ear.hints, "موضعًا واحدًا", "موضعين", "مواضع", "موضعًا")}" } }
+
+/// Under the page while a passage is covered.
+fn heart(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    if a.ear.over { outcome(a, l, mut v); return }
+    if a.ear.halt.on { halted(a, l, mut v); return }
+    v.col("heart", ui.Box { gap: 10.0, style: panel(mut v, l) }) { mut v =>
+        if a.ear.live is .Off {
+            v.col("w", ui.Box { gap: 1.0 }) { mut v =>
+                txt(mut v, "t", passage(a), 15.0, BOLD, l.gold)
+                txt(mut v, "a", "الآيات مستورة. اقرأ من حفظك فتظهر كل كلمة حين تقولها، أو اضغط على آية لتظهر.", 13.0, UI, l.soft)
+            }
+            v.row("b", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                choices(mut v, l, "span", azkar.app.SPANS, a.ear.span) { i => azkar.app.Msg.Span(i) }
+                v.row("go", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                    button(mut v, l, "hint", "أظهر كلمة", .Plain, .Hint(.None), .Hug, 13.5)
+                    button(mut v, l, "start", "ابدأ التسميع", .Main, .Listen(.Test), .Hug, 13.5)
+                }
+            }
+            return
+        }
+        v.row("b", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            meter(a, l, mut v)
+            v.col("w", ui.Box {}) { mut v =>
+                line(mut v, "t", if a.ear.cheer > a.now { "صحّت، فأكمل" } else { hearing_line(a, "اقرأ، فالاستماع جارٍ") }, 14.5, BOLD, if a.ear.cheer > a.now { l.green } else { l.ink })
+                line(mut v, "a", "${passage(a)}${if a.ear.notes.len() > 0 { " · للمراجعة ${azkar.ar.num(a.ear.notes.len())}" } else { "" }}${remarked(a)}", 12.5, UI, l.soft)
+            }
+            button(mut v, l, "hint", "أظهر كلمة", .Plain, .Hint(.None), .Hug, 13.5)
+            button(mut v, l, "end", "إنهاء", .Main, .Hush, .Hug, 13.5)
+        }
+    }
+}
+
+/// What came of a passage said by heart.
+fn outcome(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let n: u64 = a.ear.notes.len()
+    v.col("outcome", ui.Box { gap: 8.0, style: panel(mut v, l) }) { mut v =>
+        v.row("top", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.col("w", ui.Box { gap: 1.0 }) { mut v =>
+                txt(mut v, "t", if a.ear.listened && !a.ear.heard { "لم نتعرّف على شيء من المقطع" } else if !a.ear.listened { "انتهى المقطع" } else if n == 0 { if a.whole() && a.ear.hints == 0 { "أحسنت، لا موضع للمراجعة" } else { "لا موضع للمراجعة فيما سُمع" } } else { azkar.ar.counted(n, "موضع واحد للمراجعة", "موضعان للمراجعة", "مواضع للمراجعة", "موضعًا للمراجعة") }, 16.0, BOLD, if n > 0 { care(l) } else if a.whole() && a.ear.hints == 0 { l.green } else { l.ink })
+                txt(mut v, "a", "${passage(a)}${if a.ear.heard && !a.whole() { "، وبلغت ${place(a.ear.top.verse)}" } else { "" }}${hinted(a)}", 13.0, UI, l.soft)
+            }
+            button(mut v, l, "again", "أعد", .Plain, .Again, .Hug, 13.5)
+            if a.ear.to + 1 < azkar.quran.VERSES { button(mut v, l, "on", "المقطع التالي", .Main, .Onward, .Hug, 13.5) }
+            icon_button(mut v, l, "x", .Close, "العودة إلى القراءة", .Quiet, .Cover(false), 32.0)
+        }
+        if n + a.ear.remarks.len() == 0 { return }
+        noted(a, l, mut v)
+        txt(mut v, "note", if n == 0 { HEED } else { "حُفظت آياتها في «العلامات». وقد يخطئ التعرّف، فراجع الموضع بنفسك أو على من يقرئك." }, 12.5, UI, l.soft)
+    }
+}
+
+/// ` · التجويد ٣`
+fn remarked(a: azkar.app.App) -> str { if a.ear.remarks.len() == 0 { "" } else { " · التجويد ${azkar.ar.num(a.ear.remarks.len())}" } }
+
+/// What was found in this listening, a line each: the slips, then the remarks on the tajweed.
+fn noted(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let slips: u64 = a.ear.notes.len()
+    let n: u64 = slips + a.ear.remarks.len()
+    v.scroll("notes", ui.Box { h: .Fixed(if n < 3 { 36.0 * n.to_f32() } else if v.height() < 700.0 { 90.0 } else { 144.0 }), pad: ui.Insets { right: 0.0, left: 14.0 }, style: rail(mut v, l) }) { mut v =>
+        for i in 0..n {
+            let x: view azkar.hifz.Note = if i < slips { a.ear.notes[i] } else { a.ear.remarks[i - slips] }
+            v.row_ix(i, ui.Box { h: .Fixed(36.0), gap: 10.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(l.raised), radius: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                v.on_click(.Do(.Show(x.at.verse)))
+                v.text_box("w", word_of(a, x.at), .Fixed(140.0), .Fixed(34.0), v.style(ui.Style { font: ui.Font { size_pt: 18.0, face: NASKH, explicit_face: true, line_height: 34.0, trim_line_height: false, align: .Right }, color: .Some(l.ink) }))
+                line(mut v, "a", "${slip(x.slip)}${if x.slip is .Tajweed { " ${x.said}" } else if x.said.len() > 0 { ": «${x.said}»" } else { "" }} · الآية ${azkar.ar.num(azkar.quran.place(x.at.verse).1)}", 13.5, UI, l.soft)
+                if x.mended { txt(mut v, "m", "صُحّحت", 13.0, BOLD, l.green) }
+            }
+        }
+    }
+}
+
+/// Under remarks on the tajweed alone.
+const HEED: str = "ملاحظات التجويد للتنبيه لا للحكم، وتقل دقتها مع القراءة السريعة. راجعها على من يقرئك."
+
+/// `دقيقتين`, of seconds.
+fn lasted(s: i64) -> str { if s < 60 { "أقل من دقيقة" } else { azkar.ar.counted((s / 60).to_u64(), "دقيقة واحدة", "دقيقتين", "دقائق", "دقيقة") } }
+
+/// What came of a reading that was followed.
+fn read_out(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let n: u64 = a.ear.notes.len()
+    v.col("outcome", ui.Box { gap: 8.0, style: panel(mut v, l) }) { mut v =>
+        v.row("top", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.col("w", ui.Box { gap: 1.0 }) { mut v =>
+                txt(mut v, "t", if n > 0 { azkar.ar.counted(n, "موضع واحد للمراجعة", "موضعان للمراجعة", "مواضع للمراجعة", "موضعًا للمراجعة") } else if a.s.at_slip == 2 { "انتهت القراءة" } else { "لا موضع للمراجعة فيما سُمع" }, 16.0, BOLD, if n > 0 { care(l) } else { l.green })
+                txt(mut v, "a", "قرأت ${azkar.ar.counted(a.ear.words, "كلمة واحدة", "كلمتين", "كلمات", "كلمة")} من ${azkar.ar.counted(a.ear.verses.len(), "آية واحدة", "آيتين", "آيات", "آية")} في ${lasted(a.ear.ended - a.ear.since)}", 13.0, UI, l.soft)
+            }
+            button(mut v, l, "again", "اقرأ من جديد", .Main, .Listen(.Follow), .Hug, 13.5)
+            icon_button(mut v, l, "x", .Close, "إغلاق", .Quiet, .Cover(false), 32.0)
+        }
+        if n + a.ear.remarks.len() == 0 { return }
+        noted(a, l, mut v)
+        txt(mut v, "note", if n == 0 { HEED } else { "حُفظت في «العلامات». وقد يخطئ التعرّف، فراجع الموضع بنفسك أو على من يقرئك." }, 12.5, UI, l.soft)
+    }
+}
+
+/// The word as the page shows it; of a verse left out, its first.
+fn word_of(a: azkar.app.App, at: azkar.hifz.At) -> str {
+    if at.verse >= a.book.verses.len() { return "" }
+    let words: Vec<str> = a.book.text(at.verse).split(" ")
+    let k: Vec<u64> = azkar.hifz.numbers(words, at.verse)
+    let out: str = ""
+    for i in 0..k.len() { if k[i] == at.word { if out.len() > 0 { out.push(" ") }; out.push(words[i]) } }
+    out
+}
+
+/// The surah that is read, or the one the open page is heard for.
+fn reading_of(a: azkar.app.App) -> str {
+    let r: (u64, u64) = azkar.quran.on_page(a.s.leaf)
+    let ix: u64 = if a.ear.heard { a.ear.now.verse } else { let one: u64 = a.verse ?? a.leaf_from; if one > r.0 && one < r.1 { one } else { r.0 } }
+    azkar.content.SURAHS[azkar.quran.place(ix).0 - 1].name.clone()
+}
+
+/// Under the page while a recitation is followed.
+fn follow_bar(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    let good: bool = a.ear.cheer > a.now
+    let n: u64 = a.ear.notes.len()
+    v.col("follow", ui.Box { gap: 8.0, style: panel(mut v, l) }) { mut v =>
+        v.row("b", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            meter(a, l, mut v)
+            v.col("w", ui.Box {}) { mut v =>
+                line(mut v, "t", if good { "صحّت، فأكمل" } else { hearing_line(a, if a.ear.away { "ما يُسمع ليس من سورة ${reading_of(a)}" } else if a.ear.heard { azkar.quran.title(a.ear.now.verse) } else { "اقرأ من سورة ${reading_of(a)}" }) }, 14.5, BOLD, if good { l.green } else { l.ink })
+                line(mut v, "a", if a.ear.away { "أكمل القراءة، فالبحث جارٍ عنه في المصحف كله" } else if a.ear.words == 0 { "تُعلَّم الكلمة التي تقرؤها، وتُقلب الصفحة وحدها، ولو انتقلت إلى سورة أخرى" } else { "${azkar.ar.counted(a.ear.words, "كلمة واحدة", "كلمتان", "كلمات", "كلمة")}${if n > 0 { " · للمراجعة ${azkar.ar.num(n)}" } else { "" }}${remarked(a)}" }, 12.5, UI, l.soft)
+            }
+            button(mut v, l, "end", "إنهاء", .Main, .Hush, .Hug, 13.5)
+        }
+        // What is chosen before reading makes room for the page once it has begun.
+        if a.ear.words == 0 { slip_choices(a, l, mut v, false) }
+    }
+}
+
+/// The file that hears the vowels again came later than the others: whoever has those is offered it.
+fn ear_more(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    if !a.ear.partly { return }
+    v.row("more", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+        if a.job is .Ear {
+            txt(mut v, "t", "يُنزَّل ملف التشكيل: ${azkar.ar.num(a.got.bytes * 100 / a.ear_bytes())}٪", 13.0, BOLD, l.green)
+            button(mut v, l, "stop", "إيقاف التنزيل", .Quiet, .StopGet, .Hug, 13.0)
+        } else {
+            txt(mut v, "t", "لتصحيح أدقّ للتشكيل: ملف إضافي حجمه ${azkar.recite.size(azkar.app.VOWEL_BYTES / 1000000)}، يُنزَّل مرة واحدة من Hugging Face", 13.0, UI, l.soft)
+            button(mut v, l, "get", "تنزيل", .Plain, .GetEar, .Hug, 13.0)
+        }
+    }
+}
+
+/// What happens at a slip, and how strictly it is judged; `all` has the remarks on the tajweed, too.
+fn slip_choices(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, all: bool) {
+    v.row("how", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+        choices(mut v, l, "at", AT_SLIP, a.s.at_slip) { i => azkar.app.Msg.Set { knob: .AtSlip, to: i.to_i64() } }
+        if a.s.at_slip == 0 {
+            v.row("p", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                txt(mut v, "t", "يقرأ الشيخ الكلمة عند الخطأ", 13.0, UI, l.soft)
+                switch(mut v, l, "s", a.s.prompt, .Set { knob: .Prompt, to: if a.s.prompt { 0 } else { 1 } })
+            }
+        }
+    }
+    if a.s.at_slip == 2 { return }
+    v.row("care", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        choices(mut v, l, "at", CARES, a.s.care) { i => azkar.app.Msg.Set { knob: .Care, to: i.to_i64() } }
+        v.col("w", ui.Box {}) { mut v => line(mut v, "t", CARE_IS[a.s.care], 13.0, UI, l.soft) }
+    }
+    if !all && a.s.care > 0 { ear_more(a, l, mut v) }
+    if !all || a.s.care != 1 { return }
+    v.row("taj", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+        txt(mut v, "t", "ملاحظات التجويد في آخر القراءة: المد والغنة والشدة والقلقلة", 13.0, UI, l.soft)
+        switch(mut v, l, "s", a.s.tajweed, .Set { knob: .Tajweed, to: if a.s.tajweed { 0 } else { 1 } })
+    }
+}
+
+/// On the page of the Quran: read a verse, and it is found.
+fn find_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("find", ui.Box { gap: 10.0, style: v.style(card(l)) }) { mut v =>
+        v.row("b", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            meter(a, l, mut v)
+            v.col("w", ui.Box {}) { mut v =>
+                line(mut v, "t", hearing_line(a, if a.ear.maybe.len() > 0 { "أكمل القراءة، فلها مواضع متشابهة" } else { "اقرأ آية أو بضع كلمات منها" }), 15.0, BOLD, l.ink)
+                line(mut v, "a", "تُفتح الصفحة فور معرفة الآية", 13.0, UI, l.soft)
+            }
+            button(mut v, l, "end", "إلغاء", .Plain, .Hush, .Hug, 13.5)
+        }
+        for ix in a.ear.maybe {
+            v.col_ix(ix, ui.Box { gap: 2.0, style: v.style(ui.Style { bg: .Some(l.raised), hover_bg: .Some(l.tint), radius: 10.0, pad: ui.Insets.xy(12.0, 8.0) }) }) { mut v =>
+                v.on_click(.Do(.Verse(ix)))
+                if ix < a.book.verses.len() { v.text_box("t", a.book.text(ix), .Fill, .Fixed(44.0), v.style(ui.Style { font: ui.Font { size_pt: 19.0, face: NASKH, explicit_face: true, line_height: 44.0, trim_line_height: false, align: .Right }, color: .Some(l.ink) })) }
+                txt(mut v, "a", azkar.quran.title(ix), 13.0, UI, l.gold)
+            }
+        }
+    }
+}
+
+/// `«الحكيم»: سُمعت كلمة أخرى «الرحيم» · مرتين`
+fn slipped(a: azkar.app.App, s: azkar.core.Slipped) -> str {
+    let w: str = word_of(a, azkar.hifz.At { verse: s.verse.to_u64(), word: s.word.to_u64() })
+    "${if w.len() > 0 { "«$w»: " } else { "" }}${SLIPS[s.kind.to_u64()]}${if s.said.len() > 0 { " «${s.said}»" } else { "" }}${if s.times > 1 { " · ${azkar.ar.counted(s.times.to_u64(), "مرة", "مرتين", "مرات", "مرة")}" } else { "" }}"
+}
+
+/// The verses to look at again.
+fn reviews(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    v.col("reviews", ui.Box { gap: 10.0, style: v.style(card(l)) }) { mut v =>
+        heading(mut v, l, "h", "آيات للمراجعة")
+        if a.s.review.len() == 0 { txt(mut v, "none", "ما أخطأت فيه عند القراءة أو التسميع يُحفظ هنا، ويزول حين تسمّعه سليمًا.", 14.0, UI, l.soft); return }
+        for x in a.s.review {
+            let ix: u64 = x.to_u64()
+            v.row_ix(ix, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.col("w", ui.Box {}) { mut v =>
+                    line(mut v, "t", azkar.quran.title(ix), 14.5, BOLD, l.ink)
+                    line(mut v, "a", page_line(azkar.quran.page_of(ix)), 13.0, UI, l.soft)
+                    let k: u64 = 0
+                    for s in a.s.slips { if s.verse == x { v.text(["s0", "s1", "s2"][k], slipped(a, s), v.style(ui.Style { font: ui.Font.aligned(13.0, UI, .Right), color: .Some(care(l)) })); k += 1; if k == 3 { break } } }
+                }
+                button(mut v, l, "go", "فتح", .Plain, .Verse(ix))
+                button(mut v, l, "say", "سمّعها", .Plain, .TestVerse(ix))
+                button(mut v, l, "rm", "إزالة", .Quiet, .Reviewed(ix))
+            }
+        }
+    }
+}
+
+/// On the page of the recitations: what the recognition is, and its file.
+fn ear_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
+    if !a.ear.here {
+        let room: f32 = (if v.width() - SIDE - 2.0 * M > WIDEST { WIDEST } else { v.width() - SIDE - 2.0 * M }) - 38.0
+        let st: ui.StyleId = v.style(card(l))
+        ask_ear(a, l, mut v, st, room)
+        return
+    }
+    v.col("ear", ui.Box { gap: 6.0, style: v.style(card(l)) }) { mut v =>
+        v.row("top", ui.Box { gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            heading(mut v, l, "h", "التعرّف على تلاوتك")
+            button(mut v, l, "drop", "حذف الملف (${azkar.recite.size((if a.ear.partly { azkar.app.EAR_BYTES - azkar.app.VOWEL_BYTES } else { azkar.app.EAR_BYTES }) / 1000000)})", .Quiet, .DropEar, .Hug, 13.0)
+        }
+        ear_more(a, l, mut v)
+        txt(mut v, "a", "جاهز، ويعمل دون إنترنت. صوتك لا يُحفظ ولا يُرسل. يعرف رواية حفص بقراءة متأنية، وقد لا يعرف الحدر السريع وأصوات الأطفال. يوقفك عند الكلمة الخطأ والتشكيل الخطأ، وينبهك إلى التجويد دون أن يحكم عليه، فهو عون لا يغني عن معلّم.", 13.5, UI, l.soft)
+        slip_choices(a, l, mut v, true)
+    }
+}

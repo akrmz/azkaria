@@ -62,7 +62,7 @@ pub fn main_view(a: azkar.app.App, mut v: ui.View<Ev>) {
                     } }
                 } }
             }
-            if a.player.on { player_bar(a, l, mut v) }
+            if a.player.on && !a.player.once { player_bar(a, l, mut v) }
         }
     }
 }
@@ -98,9 +98,9 @@ fn sidebar(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
             let here: bool = NAV[i].page == a.page || (NAV[i].page is .Azkar && a.page is .Reader) || (NAV[i].page is .Quran && a.page is .Mushaf)
             let row: ui.StyleId = v.style(ui.Style { bg: .Some(if here { l.tint } else { ui.Color.with_alpha(l.tint, 0.0) }), hover_bg: .Some(if here { l.tint } else { l.raised }), radius: 10.0, pad: ui.Insets.xy(12.0, 0.0) })
             v.row_ix(i, ui.Box { h: .Fixed(40.0), gap: 11.0, align: .Center, style: row }) { mut v =>
+                v.on_click(.Do(.Go(NAV[i].page)))
                 icon(mut v, "i", NAV[i].icon, 20.0, if here { l.green } else { l.soft })
                 line(mut v, "t", NAV_NAMES[i], 14.5, if here { BOLD } else { UI }, if here { l.green } else { l.ink })
-                v.on_click(.Do(.Go(NAV[i].page)))
             }
         }
         v.spacer("grow", .Fill, .Fill)
@@ -161,10 +161,10 @@ fn hero(a: azkar.app.App, _l: Look, mut v: ui.View<Ev>) {
                 txt(mut v, "at", "${clock_of(a, g.1)} · ${a.s.place_name}", 14.0, UI, ui.Color.from_rgb(WHITE, 0.9))
             }
             v.col("pal", ui.Box { w: .Fixed(210.0), h: .Fill, align: .Center }) { mut v =>
+                v.on_click(.Do(.Companion))
                 v.canvas("draw", ui.Size { w: 200.0, h: 160.0 }) { mut c, _t => companion(mut c, kind, 100.0, 2.0, 156.0, m) }
                 let say: str = if a.greeting_until > a.now { azkar.app.GREETINGS[a.greeting % azkar.app.GREETINGS.len()].clone() } else { "" }
                 v.text_box("say", say, .Fill, .Fixed(30.0), v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, if say.len() > 0 { 0.52 } else { 0.0 })), radius: 10.0,  font: ui.Font.aligned(14.5, BOLD, .Center), color: .Some(rgb(WHITE)) }))
-                v.on_click(.Do(.Companion))
             }
         }
     }
@@ -203,6 +203,7 @@ fn set_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, cat: u8) {
     let days: u64 = a.streak(cat)
     let st: ui.StyleId = v.style(ui.Style { hover_bg: .Some(l.raised), ..card(l) })
     v.row("set$cat", ui.Box { gap: 16.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Do(.OpenCat(cat)))
         dial(mut v, l, "d", if p.1 == 0 { 0.0 } else { p.0.to_f32() / p.1.to_f32() }, azkar.ar.num(p.0), 64.0, 6.0, 18.0)
         v.col("w", ui.Box { gap: 2.0 }) { mut v =>
             txt(mut v, "t", azkar.content.CATEGORIES[cat.to_u64()], 17.0, BOLD, l.ink)
@@ -210,7 +211,6 @@ fn set_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, cat: u8) {
             txt(mut v, "a", about, 13.0, UI, l.soft)
             if days > 1 { txt(mut v, "s", "${azkar.ar.counted(days, "يوم", "يومان", "أيام", "يومًا")} على التوالي", 13.0, UI, l.gold) }
         }
-        v.on_click(.Do(.OpenCat(cat)))
     }
 }
 
@@ -218,10 +218,10 @@ fn ayah_card(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let ix: u64 = azkar.core.mod_floor(a.day * 37, azkar.content.AYAT.len().to_i64()).to_u64()
     let st: ui.StyleId = v.style(ui.Style { hover_bg: .Some(l.raised), ..card(l, 22.0) })
     v.col("ayah", ui.Box { gap: 6.0, style: st }) { mut v =>
+        v.on_click(.Do(.Verse(azkar.content.AYAT_AT[ix].to_u64())))
         txt(mut v, "h", "آية اليوم", 13.5, BOLD, l.gold)
         naskh(mut v, "t", shown(a, azkar.content.AYAT[ix].text), 25.0, l.ink)
         txt(mut v, "p", "${azkar.content.AYAT[ix].place} · اضغط لقراءتها في المصحف مع تفسيرها", 13.0, UI, l.soft)
-        v.on_click(.Do(.Verse(azkar.content.AYAT_AT[ix].to_u64())))
     }
 }
 
@@ -259,13 +259,13 @@ fn home(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
     let p: azkar.tools.WirdPlan = azkar.tools.plan(a.khatmah, a.day, a.pages_today())
     let st: ui.StyleId = v.style(ui.Style { hover_bg: .Some(l.raised), ..card(l) })
     v.row("wird", ui.Box { gap: 16.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Do(.QuranTab(3)))
         dial(mut v, l, "d", a.pages_today().to_f32() / (if p.target < 1 { 1.0f32 } else { p.target.to_f32() }), n(a.pages_today()), 60.0, 5.0, 16.0)
         v.col("w", ui.Box { gap: 2.0 }) { mut v =>
             txt(mut v, "t", "ورد القرآن اليوم", 16.0, BOLD, l.ink)
             txt(mut v, "a", "${pages(a.pages_today())} من ${pages(p.target)}", 13.0, UI, l.soft)
         }
         button(mut v, l, "read", if a.s.leaf > 0 { "متابعة القراءة" } else { "ابدأ القراءة" }, .Main, .Leaf(resume(a)))
-        v.on_click(.Do(.QuranTab(3)))
     }
 }
 
@@ -299,9 +299,9 @@ fn library(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
             if !azkar.ar.matches(a.items[i].text, q) && !azkar.ar.matches(a.items[i].source, q) { continue }
             found += 1
             v.col_ix(i, ui.Box { gap: 4.0, style: v.style(ui.Style { hover_bg: .Some(l.raised), ..card(l) }) }) { mut v =>
+                v.on_click(.Do(.OpenItem(a.items[i].id)))
                 naskh(mut v, "t", shown(a, a.items[i].text), 20.0, l.ink)
                 txt(mut v, "c", azkar.content.CATEGORIES[a.items[i].cat.to_u64()], 13.0, UI, l.soft)
-                v.on_click(.Do(.OpenItem(a.items[i].id)))
             }
         }
         if found == 0 { txt(mut v, "none", "لا توجد نتائج لهذا البحث", 15.0, UI, l.soft) }
@@ -316,12 +316,12 @@ fn library(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
             if fav && favs == 0 { continue }
             let p: (u64, u64) = if fav { (0, favs) } else { a.progress(cat) }
             v.row_ix(i, ui.Box { gap: 14.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(l.raised), ..card(l, 15.0) }) }) { mut v =>
+                v.on_click(.Do(if fav { azkar.app.Msg.OpenFavs } else { azkar.app.Msg.OpenCat(cat) }))
                 if fav { icon(mut v, "h", .HeartFull, 34.0, l.gold) } else { dial(mut v, l, "d", if p.1 == 0 { 0.0 } else { p.0.to_f32() / p.1.to_f32() }, azkar.ar.num(p.1 - p.0), 52.0, 4.5, 14.0) }
                 v.col("w", ui.Box {}) { mut v =>
                     txt(mut v, "t", if fav { "المفضلة" } else { azkar.content.CATEGORIES[i] }, 16.0, BOLD, l.ink)
                     txt(mut v, "c", azkar.ar.counted(p.1, "ذكر واحد", "ذكران", "أذكار", "ذكرًا"), 13.0, UI, l.soft)
                 }
-                v.on_click(.Do(if fav { azkar.app.Msg.OpenFavs } else { azkar.app.Msg.OpenCat(cat) }))
             }
         }
     }
@@ -330,6 +330,7 @@ fn library(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
 /// The counting ring: pressing it, or the space bar, counts one.
 fn bead(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, key: str, part: f32, big: str, small: str, size: f32, msg: azkar.app.Msg) {
     v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+        v.on_click(.Do(msg))
         let p: f32 = v.spring("p", part, motion.SNAP)
         // A press pushes the disc in; it springs back by itself.
         let kick: f32 = a.pulse.to_f32() - v.spring("kick", a.pulse.to_f32(), motion.POP)
@@ -346,7 +347,6 @@ fn bead(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, key: str, part: f32, big:
             v.text_box("b", big, .Fill, .Fixed(size * 0.36), v.style(ui.Style { font: ui.Font.aligned(std.f32.round(size * 0.24), BOLD, .Center), color: .Some(l.ink) }))
             v.text_box("s", small, .Fill, .Fixed(22.0), v.style(ui.Style { font: ui.Font.aligned(13.0, UI, .Center), color: .Some(l.soft) }))
         }
-        v.on_click(.Do(msg))
     }
 }
 
@@ -401,8 +401,8 @@ fn reader(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         button(mut v, l, "next", "التالي", if had >= z.repeat { .Main } else { .Plain }, .Step(1), .Fixed(104.0))
         if a.clip(z.id) is .Some(_) { button(mut v, l, "hear", "استماع", .Plain, .PlayZikr(z.id)) } else { button(mut v, l, "record", "أضف صوتًا", .Quiet, .PickZikr(z.id)) }
         v.col("fav", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 22.0, hover_bg: .Some(l.raised), bg: .Some(l.paper) }) }) { mut v =>
-            icon(mut v, "h", if z.fav { .HeartFull } else { .Heart }, 26.0, if z.fav { l.gold } else { l.soft })
             v.on_click(.Do(.Fav(z.id)))
+            icon(mut v, "h", if z.fav { .HeartFull } else { .Heart }, 26.0, if z.fav { l.gold } else { l.soft })
         }
         if z.id >= azkar.store.OWN_IDS { button(mut v, l, "del", "حذف", .Quiet, .OwnRemove(z.id)) }
     }
@@ -425,6 +425,7 @@ fn khushu(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         v.col("t", ui.Box { max_w: 860.0, min_h: room, justify: .Center, style: v.style(ui.Style { fade_enter: true }) }) { mut v => naskh(mut v, "z", shown(a, z.text), SIZES[a.s.font_step] + 6.0, l.ink, .Center, 2.1) }
     }
     v.stack("breath", ui.Box { h: .Fixed(210.0) }) { mut v =>
+        v.on_click(.Do(.Count))
         v.canvas("c", ui.Size { w, h: 210.0 }) { mut c, _t =>
             glow(mut c, w / 2.0, 95.0, 78.0 + 24.0 * air, ui.Color.with_alpha(gold, 0.16 + 0.14 * air), 32)
             ring(mut c, w / 2.0, 95.0, 58.0 + 10.0 * air, 2.0, had.to_f32() / z.repeat.to_f32(), gold, ui.Color.with_alpha(gold, 0.25))
@@ -432,7 +433,6 @@ fn khushu(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
         v.col("n", ui.Box { h: .Fixed(190.0), align: .Center, justify: .Center }) { mut v =>
             v.text_box("t", if had >= z.repeat { "تم" } else { azkar.ar.num((z.repeat - had).to_u64()) }, .Fill, .Fixed(60.0), v.style(ui.Style { font: ui.Font.aligned(36.0, BOLD, .Center), color: .Some(l.ink) }))
         }
-        v.on_click(.Do(.Count))
     }
 }
 
@@ -664,10 +664,10 @@ fn tasbih(a: azkar.app.App, l: Look, mut v: ui.View<Ev>) {
                 for i in 0..a.presets.len() {
                     let on: bool = i == ix && !after
                     v.row_ix(i, ui.Box { h: .Fixed(42.0), gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(if on { l.tint } else { l.card }), hover_bg: .Some(l.raised), radius: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+                        v.on_click(.Do(.Preset(a.presets[i].id)))
                         line(mut v, "t", azkar.ar.strip_marks(a.presets[i].text), 14.0, if on { BOLD } else { UI }, l.ink)
                         let q: view azkar.store.Preset = a.presets[i]
                         v.text_box("n", if q.today > 0 { n(q.today) } else { "" }, .Fixed(48.0), .Fixed(22.0), v.style(ui.Style { font: ui.Font.aligned(13.0, BOLD, .Left), color: .Some(l.green) }))
-                        v.on_click(.Do(.Preset(a.presets[i].id)))
                     }
                 }
                 flag(mut v, l, "الانتقال التلقائي", "إلى الذكر التالي عند اكتمال العدد", a.s.chain, .Chain)
@@ -703,6 +703,8 @@ fn steps(l: Look, mut v: ui.View<Ev>, step: u64) {
 fn beads(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, who: u64, all: i64, done: i64, target: i64, big: str, small: str) {
     let size: f32 = 268.0
     v.stack("beads$who", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+        v.on_click(.Do(.Bead))
+        v.describe_click_label("تسبيحة، العدد $big")
         let many: i64 = if target > 0 && target < 34 { target } else { 33 }
         // A long count goes round the string several times.
         let lap: i64 = if done == 0 { 0 } else { (done - 1) % many + 1 }
@@ -742,8 +744,6 @@ fn beads(a: azkar.app.App, l: Look, mut v: ui.View<Ev>, who: u64, all: i64, done
             v.text_box("b", big, .Fill, .Fixed(82.0), v.style(ui.Style { font: ui.Font.aligned(if big.len() > 8 { 40.0 } else { 58.0 }, BOLD, .Center), color: .Some(l.ink) }))
             v.text_box("s", small, .Fill, .Fixed(24.0), v.style(ui.Style { font: ui.Font.aligned(14.0, UI, .Center), color: .Some(l.soft) }))
         }
-        v.on_click(.Do(.Bead))
-        v.describe_click_label("تسبيحة، العدد $big")
     }
 }
 

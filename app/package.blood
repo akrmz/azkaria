@@ -1,6 +1,6 @@
 Package {
     name: "azkar"
-    version: "2.0.3"
+    version: "2.0.4"
     entry: "azkar.main"
     windows: Windows {
         icon: "assets/azkar.ico"
@@ -9,11 +9,11 @@ Package {
         company: "Akram"
         copyright: "MIT License, Akram"
     }
-    /// The whole Windows adapter: app/platform/win32.c, and net.c for downloads.
+    /// The whole Windows adapter: app/platform/win32.c, net.c for downloads, and ear_host.c for the listening helper.
     ffi: Ffi {
         symbols: ["az_*"]
         windows: Link {
-            c_sources: ["platform/win32.c", "platform/net.c"]
+            c_sources: ["platform/win32.c", "platform/net.c", "platform/ear_host.c"]
             // libvcruntime: the C runtime helpers are linked in, so the PC needs no Visual C++ package.
             libs: ["libvcruntime", "user32", "shell32", "advapi32", "winmm", "comdlg32", "ole32", "winhttp", "bcrypt"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]

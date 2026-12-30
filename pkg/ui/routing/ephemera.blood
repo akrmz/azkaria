@@ -202,6 +202,8 @@ pub struct Ephemera {
     bar: Option<ui.engine.BarGrip> = .None
     bar_near: u64 = 0u64
     revealed: [u64; 2] = [0u64, 0u64]
+    /// AZKAR PATCH: when the wheel last moved something, or turned a page.
+    wheel_ns: u64 = 0u64
     scroll_cap: u64
     scroll_clock: u64
     /// Backing display pixel scale (px per logical point/dp) used by `Overscroll.Stretch` thresholds.

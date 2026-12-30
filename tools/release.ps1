@@ -1,3 +1,4 @@
+#requires -Version 7
 # Builds everything a release needs into dist/<version>: the setup program, the portable zip, latest.json
 # (what running copies look at to find a newer version) and the checksums. Run from anywhere; needs blood and LLVM.
 param([string]$Out = '')
@@ -16,11 +17,25 @@ foreach ($d in $work, $Out) { if (Test-Path $d) { Remove-Item $d -Recurse -Force
 
 Invoke-Tool blood 'build', 'azkar.main', '--release', '-o', 'build/release.exe'
 
+# The helper that listens to a recitation: our own small program around QuickJS and ONNX Runtime. The library is not in the
+# repository; it is onnxruntime.dll out of the onnxruntime 1.24.4 wheel for Windows x64 (pypi.org/project/onnxruntime).
+$dll = 'tools/ear/onnxruntime.dll'
+if (-not (Test-Path $dll) -or (Get-FileHash $dll -Algorithm SHA256).Hash -ne '78B078A8B8230701A9DE873B5108713D83A2C142D10222B7FA10E1D55B231096') { throw "$dll is missing or is not version 1.24.4." }
+$builtins = & clang --rtlib=compiler-rt -print-libgcc-file-name
+$js = 'quickjs', 'libregexp', 'libunicode', 'cutils', 'dtoa' | ForEach-Object { "tools/ear/quickjs/$_.c" }
+Invoke-Tool clang (@('-O2', '-fwrapv', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-D_GNU_SOURCE', '-DCONFIG_VERSION="2026-06-04"', '-Dalloca=_alloca', '-Itools/ear/compat', '-Itools/ear', 'tools/ear/ear.c') + $js + '-luser32', '-lwinmm', '-lbcrypt', '-lole32', $builtins, '-Wl,/STACK:1048576', '-o', 'build/AzkariaEar.exe')
+
 # The program's folder, the same for the installed and the portable copy.
 $app = "$work/Azkaria"
 New-Item -ItemType Directory -Force "$app/assets", "$app/licenses" | Out-Null
 Copy-Item build/release.exe "$app/Azkaria.exe"
 Copy-Item assets/fonts, assets/sounds, assets/quran "$app/assets" -Recurse
+New-Item -ItemType Directory -Force "$app/assets/ear" | Out-Null
+Copy-Item build/AzkariaEar.exe, $dll, tools/ear/ear.js, tools/ear/reader.js, tools/ear/vowels.js, tools/ear/tilawa/tilawa-embedded.js, tools/ear/tilawa/ref-v6-45.json "$app/assets/ear"
+Copy-Item tools/ear/tilawa/LICENSE "$app/licenses/Tilawa-MIT.txt"
+Copy-Item tools/ear/tilawa/NOTICE.md "$app/licenses/Tilawa-notices.txt"
+Copy-Item tools/ear/quickjs/LICENSE "$app/licenses/QuickJS-MIT.txt"
+Copy-Item tools/ear/ort/LICENSE "$app/licenses/ONNX-Runtime-MIT.txt"
 Copy-Item LICENSE "$app/licenses/Azkaria-MIT.txt"
 Copy-Item pkg/ui/LICENSE "$app/licenses/Blood-ui-MIT.txt"
 Copy-Item pkg/ui/win/DirectX-Headers.LICENSE "$app/licenses/DirectX-Headers.txt"

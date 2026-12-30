@@ -74,12 +74,12 @@ pub fn pill_view(a: azkar.app.App, mut v: ui.View<Ev>) {
     let st: ui.StyleId = v.style(ui.Style { direction: .RightToLeft, pad: ui.Insets { left: 20.0, right: 7.0, top: 7.0, bottom: 7.0 }, ..sky_style(a, 27.0) })
     v.row("pill", ui.Box { h: .Fill, gap: 10.0, align: .Center, style: st }) { mut v =>
         v.col("w", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.on_drag { e => if e.kind is .Start { Option.Some(Ev.Do(.PillGrab)) } else { .None } }
             v.text_box("n", azkar.prayer.NAMES[next.prayer.to_u64()], .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.aligned(12.5, UI, .Right), color: .Some(rgb(WHITE)) }))
             let left: i64 = next.at - a.now
             // To the minute, so the pill need not wake every second.
             let until: str = if left >= 3600 { "${n(left / 3600)}:${azkar.ar.pad2(left / 60 % 60)}" } else { minutes((left + 59) / 60) }
             v.text_box("c", until, .Fill, .Fixed(22.0), v.style(ui.Style { font: ui.Font.aligned(15.0, BOLD, .Right), color: .Some(rgb(WHITE)) }))
-            v.on_drag { e => if e.kind is .Start { Option.Some(Ev.Do(.PillGrab)) } else { .None } }
         }
         let bead: ui.StyleId = v.style(ui.Style { font: ui.Font.aligned(15.0, BOLD, .Center), color: .Some(rgb(0x3A2A0C)), bg: .Some(rgb(0xFFF6E0)), hover_bg: .Some(rgb(0xFFFFFF)), pressed_bg: .Some(rgb(0xE9C987)), radius: 20.0 })
         v.button_box("bead", if count == 0 { "سبّح" } else { n(count) }, .Fixed(76.0), .Fixed(40.0), bead, .Do(.Bead))

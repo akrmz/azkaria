@@ -33,7 +33,7 @@ layer Away: azkar.host.Desktop needs { Seen } {
 }
 
 test "times are shown in the city's zone on a computer in another; the moment of the adhan is the same" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Away } {
         let now: i64 = LEAP - 7200
         let a: App = load(there(), now, 3600)
         assert a.zone == 7200 && a.pc_zone == 3600 && a.city_zone == "Egypt Standard Time"
@@ -57,7 +57,7 @@ test "times are shown in the city's zone on a computer in another; the moment of
 }
 
 test "the month's table follows summer time from the day it begins, and can be copied" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Away } {
         let a: App = load(there(), LEAP - 7200 - 86400, 3600)
         a.update(.Timetable)
         beat(mut a, there(), LEAP - 7200 - 86399, 3600)
@@ -77,7 +77,7 @@ test "the month's table follows summer time from the day it begins, and can be c
 }
 
 test "the dua follows a full adhan that was heard to its end, and nothing else" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Away } {
         let a: App = load(there(), LEAP, 3600)
         assert azkar.ar.strip_marks(a.items[a.item_ix(DUA_AFTER) ?? 0].text).contains("الدعوة التامة")
         let fajr: i64 = a.today.at[0]
@@ -104,7 +104,7 @@ test "the dua follows a full adhan that was heard to its end, and nothing else" 
 }
 
 test "a backup brings everything to another computer and removes nothing there" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Away } {
         std.sys.Fs.make_dir_all("C:/copies")?
         let a: App = load(there(), LEAP, 3600)
         a.typed(F_OWN_TEXT, "ذكر \"من\" الأول\nسطر ثان")
@@ -152,7 +152,7 @@ test "a backup brings everything to another computer and removes nothing there" 
 }
 
 test "a file that is not a backup, or was tampered with, does no harm" {
-    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, Seen.Memory(), Speaker, Board, Away } {
+    provide { std.sys.MemFs, azkar.store.Storage.Disk(DISK.clone()), azkar.host.Net.Silent, azkar.host.Listener.Silent, Seen.Memory(), Speaker, Board, Away } {
         let a: App = load(there(), LEAP, 3600)
         for bad in ["", "{", "[]", "{\"app\": \"other\"}", "{\"app\": \"HaqibatAlMuslim\", \"version\": 99}"] { assert a.merge(bad) is .None }
         let odd: str = "{\"app\":\"HaqibatAlMuslim\",\"version\":1,\"settings\":\"nonsense\",\"own\":[{\"id\":7,\"cat\":99,\"repeat\":-4,\"text\":\"x\",\"source\":\"\"},{\"id\":100005,\"cat\":99,\"repeat\":-4,\"text\":\"y\",\"source\":\"\"}],\"favs\":[],\"beads\":[],\"finished\":[{\"day\":1,\"n\":-3}],\"wird\":[],\"qadaa\":[-5,1,2,3,4,5,6,7,8],\"khatmah\":[9,9]}"

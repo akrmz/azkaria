@@ -40,6 +40,9 @@ pub fn file(reciter: u64, ix: u64) -> str {
     "${folder(reciter, p.0 - 1)}/${three(p.0)}${three(p.1)}.mp3"
 }
 
+/// The words last cut out of a recording, inside the user's folder.
+pub const PART: str = "ear/word.wav"
+
 /// The reciter's basmala, said before the surahs that open with it.
 pub fn basmala(reciter: u64) -> str { "recitations/${RECITERS[reciter].folder}/basmala.mp3" }
 
@@ -87,6 +90,10 @@ pub struct Player {
     paused: bool = false
     /// Its file is still on the way.
     waiting: bool = false
+    /// This verse and no more: the right reading, asked for in the middle of the user's own.
+    once: bool = false
+    /// Not all of it, but the words `from` to `to`.
+    part: Option<(u64, u64)> = .None
 }
 
 pub fn Player.start(mut p: Player, ix: u64) {
@@ -97,6 +104,8 @@ pub fn Player.start(mut p: Player, ix: u64) {
     p.sounding = false
     p.paused = false
     p.waiting = false
+    p.once = false
+    p.part = .None
 }
 
 /// After the end of a surah: 0 the next one, 1 stop, 2 the same again.
@@ -107,6 +116,7 @@ pub const REPEATS: [u64; 5] = [1, 2, 3, 5, 10]
 pub fn Player.next(mut p: Player, repeat: u64, after: u64) -> bool {
     p.sounding = false
     if p.intro { p.intro = false; return true }
+    if p.once { p.on = false; return false }
     p.heard += 1
     if p.heard < repeat { return true }
     p.heard = 0

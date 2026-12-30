@@ -1,0 +1,160 @@
+/// Hearing a recitation: which word was said, what to look at again, and how much of a passage said by
+/// heart has been uncovered. What is heard comes as lines from the listening helper (tools/ear).
+namespace azkar.hifz
+
+/// A word of a verse (from 0, in the order of the mushaf). Words count from 1, as the helper counts
+/// them; 0 is before the first.
+@derive(Copy, Eq) pub struct At { verse: u64 = 0, word: u64 = 0 }
+
+pub fn At.after(a: At, b: At) -> bool { a.verse > b.verse || (a.verse == b.verse && a.word > b.word) }
+
+/// `يا` and `ها` are written apart in our text and joined to the next word in the one the helper
+/// follows; five verses have more to them. Each word of `words`, as the reader shows a verse, with its
+/// number there; 0 for the signs between the words.
+pub fn numbers(words: [str], verse: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let p: (u64, u64) = azkar.quran.place(verse)
+    let n: u64 = 0
+    let joined: bool = false
+    for w in words {
+        let bare: str = azkar.ar.fold(w)
+        if w.starts_with("\u{6DD}") || w == "۞" || w.starts_with("۩") || bare.len() == 0 { out.push(0); continue }
+        if !joined { n += 1 }
+        out.push(n)
+        if bare.starts_with("بعدما") { n += 1 }
+        joined = bare == "يا" || bare == "ويا" || bare == "ها" || (p == (20, 94) && bare == "ابن") || (p == (72, 16) && bare == "وان")
+    }
+    out
+}
+
+/// How many words a verse has.
+pub fn count(book: azkar.quran.Book, verse: u64) -> u64 {
+    if verse >= book.verses.len() { return 0 }
+    let words: Vec<str> = book.text(verse).split(" ")
+    let most: u64 = 0
+    for k in numbers(words, verse) { if k > most { most = k } }
+    if words.len() > 0 && azkar.ar.fold(words[words.len() - 1]).starts_with("بعدما") { most + 1 } else { most }
+}
+
+/// The word after `at`, or the same when the Quran ends there.
+pub fn next(book: azkar.quran.Book, at: At) -> At {
+    if at.word < count(book, at.verse) { return At { verse: at.verse, word: at.word + 1 } }
+    if at.verse + 1 < azkar.quran.VERSES { At { verse: at.verse + 1, word: 1 } } else { at }
+}
+
+/// What is to be looked at again in a word: said otherwise, not said, more than it, or a verse left out; its letters
+/// right and a vowel not, or a letter said like its neighbour. `Tajweed` is a remark only: `said` names the rule.
+@derive(Copy, Eq) pub enum Slip { Wrong, Missing, Added, Skipped, Vowel, Letter, Tajweed }
+
+/// The rules the helper has remarks on, as it names them.
+const RULES: [(str, str); 5] = [("madd", "المد"), ("ghunna", "الغنة"), ("shadda", "الشدة"), ("qalqalah", "القلقلة"), ("tafkheem", "التفخيم")]
+/// `said` is what was heard in its place, in letters; `mended` when it was read right after that.
+pub struct Note { id: str, slip: Slip, at: At, said: str = "", mended: bool = false }
+
+/// Suspected only; firm enough to be told; or taken back.
+@derive(Copy, Eq) pub enum Stand { Maybe, Firm, Gone }
+
+pub enum Line {
+    Ready
+    Begun
+    Ended
+    /// How loud it is, 0 to 100.
+    Level(i64)
+    /// The word being said, or when it is not sure the places it may be.
+    Heard { sure: bool, at: Vec<At> }
+    /// To be looked at again; or not after all.
+    Slip { note: Note, stand: Stand }
+    /// The word that was waited for was read right; read again but not right (and what was heard); or the
+    /// reader went on without it.
+    Mended
+    StillWrong(str)
+    WentOn
+    /// The words asked for were cut out of the recording, or could not be.
+    Cut(bool)
+    /// What is read has not been in the surah for a while.
+    Away
+    /// It is read so fast that the vowels cannot be told.
+    TooFast
+    Trouble(str)
+    Other
+}
+
+priv fn spot(p: [str], i: u64) -> Option<At> {
+    if i + 2 >= p.len() { return .None }
+    let verse: u64 = azkar.quran.verse(std.text.parse_u64(p[i]) ?? 0, std.text.parse_u64(p[i + 1]) ?? 0)?
+    .Some(At { verse, word: std.text.parse_u64(p[i + 2]) ?? 0 })
+}
+
+/// What was heard, from the `i`th part of a line on; nothing for `-`.
+priv fn said(p: [str], i: u64) -> str {
+    let out: str = ""
+    for k in i..p.len() { if p[k] != "-" { if out.len() > 0 { out.push(" ") }; out.push(p[k]) } }
+    out
+}
+
+/// A line of the helper; `Other` for one that says nothing we know.
+pub fn read(line: str) -> Line {
+    let p: Vec<str> = line.trim().split(" ")
+    match p[0] {
+        "ready" => return .Ready,
+        "begun" => return .Begun,
+        "ended" => return .Ended,
+        "mended" => return .Mended,
+        "onward" => return .WentOn,
+        "away" => return .Away,
+        "fast" => return .TooFast,
+        "cut" => return .Cut(p.len() == 2 && p[1] == "done"),
+        "again" => return .StillWrong(said(p, 1)),
+        "error" => return .Trouble(if p.len() > 1 { p[1..p.len()].to_vec().fold("", { all, w => if all.len() == 0 { w.clone() } else { "$all $w" } }) } else { "" }),
+        "level" => { if p.len() == 2 { return .Level((std.text.parse_u64(p[1]) ?? 0).to_i64()) } },
+        "at" => {
+            if p.len() < 3 || !(p[1] == "locked" || p[1] == "ambiguous" || p[1] == "acquiring") { return .Other }
+            let at: Vec<At> = []
+            let i: u64 = 3
+            while i < p.len() { if spot(p, i) is .Some(s) { at.push(s) }; i += 3 }
+            return .Heard { sure: p[1] == "locked", at }
+        },
+        "note" => {
+            if p.len() < 7 { return .Other }
+            let .Some(at) = spot(p, 3) else { return .Other }
+            let on: bool = p[1] == "standing" || p[1] == "confirmed"
+            for r in RULES { if r.0 == p[2] { return .Slip { note: Note { id: p[6].clone(), slip: .Tajweed, at, said: r.1.clone() }, stand: if on { .Firm } else { .Gone } } } }
+            let slip: Slip = match p[2] { "vowel" => .Vowel, "letter" => .Letter, "wrong_word" => .Wrong, "omitted_word" => .Missing, "added_word" => .Added, "skipped_passage" => .Skipped, _ => return .Other }
+            return .Slip { note: Note { id: p[6].clone(), slip, at, said: said(p, 7) }, stand: match p[1] { "standing" | "confirmed" => .Firm, "suspected" => .Maybe, _ => .Gone } }
+        },
+        _ => (),
+    }
+    .Other
+}
+
+test "every word has the number the listening helper knows it by" {
+    provide { std.sys.Host } {
+        let b: azkar.quran.Book = azkar.quran.open(std.sys.Fs.read_text("assets/quran/quran.txt") ?? "", "")
+        // From tools/ear/check_words.py, which compares the two texts verse by verse.
+        let digest: u64 = 7
+        let words: u64 = 0
+        for i in 0..azkar.quran.VERSES { let n: u64 = count(b, i); digest = (digest * 31 + n) % 1000003; words += n }
+        assert words == WORDS && digest == DIGEST
+        assert next(b, At { verse: 0, word: 4 }) == At { verse: 1, word: 1 } && next(b, At { verse: 0, word: 0 }) == At { verse: 0, word: 1 }
+        assert next(b, At { verse: 6235, word: 3 }) == At { verse: 6235, word: 3 }
+        assert numbers(["يَا", "أَيُّهَا", "النَّاسُ", "\u{6DD}١"], 0) == [1, 1, 2, 0]
+    }
+}
+const WORDS: u64 = 77433
+const DIGEST: u64 = 2840
+
+test "what the helper says is read, and nonsense is passed over" {
+    assert read("level 40") is .Level(40) && read("ready\r") is .Ready && read("ended") is .Ended
+    assert read("at locked 1000 36 2 1") is .Heard { sure: true, at } && at == [At { verse: azkar.quran.verse(36, 2) ?? 0, word: 1 }]
+    assert read("at ambiguous 0 36 1 1 37 130 4") is .Heard { sure: false, at } && at.len() == 2
+    assert read("note confirmed skipped_passage 36 3 1 36:3:1#1") is .Slip { note, stand: .Firm } && note.slip == .Skipped && note.at.word == 1 && note.said == ""
+    assert read("note resolved wrong_word 36 3 1 x") is .Slip { stand: .Gone, .. } && read("note suspected wrong_word 36 3 1 x -") is .Slip { stand: .Maybe, .. }
+    assert read("note standing wrong_word 36 2 2 1:36:2:2#1 الرَّحِيم") is .Slip { note, stand: .Firm } && note.said == "الرَّحِيم"
+    assert read("note standing vowel 67 2 2 4:vowel67:2:2 خُلِقَ") is .Slip { note, stand: .Firm } && note.slip == .Vowel && note.said == "خُلِقَ"
+    assert read("note standing letter 67 1 9 x كَدِير") is .Slip { note, .. } && note.slip == .Letter
+    assert read("note standing madd 67 1 6 x -") is .Slip { note, stand: .Firm } && note.slip == .Tajweed && note.said == "المد"
+    assert read("again الرَّحِيم") is .StillWrong(s) && s == "الرَّحِيم" && read("again -") is .StillWrong(e) && e == ""
+    assert read("mended") is .Mended && read("onward") is .WentOn && read("away") is .Away && read("fast") is .TooFast && read("cut done") is .Cut(true) && read("cut none") is .Cut(false)
+    assert read("error mic none") is .Trouble(t) && t == "mic none"
+    for bad in ["", "at", "at locked", "note confirmed wrong_word 200 1 1 x", "note confirmed odd 1 1 1 x", "level", "المزيد"] { assert read(bad) is .Other | .Heard { .. } }
+}
