@@ -70,6 +70,7 @@ SQLite through `bsqlite` for progress, `write_atomic` for settings and the list 
 ### Texts
 
 - All 142 adhkar were compared word by word with three other digital copies of Hisn al-Muslim: 120 matched entries in two of them and 62 in the third. Every word difference was spelling, morning or evening wording, or a known variant. One missing vowel mark was found and corrected.
+- «وملائكتَك» in «أصبحت أُشهدك» and «أمسيت أُشهدك» is written with a fatha, though digital copies of Hisn al-Muslim have a kasra: Abu Dawud, al-Tirmidhi, al-Adab al-Mufrad and Mishkat all have the fatha, like «وجميعَ خلقك» after it.
 - The 22 Quranic duas are in none of those copies, so Tanzil is their only source.
 - The 82 daily verses have the same letters as quran.com's text. In 52 of them the marks differ, because Tanzil "simple" leaves out some recitation marks.
 - Tanzil forbids changing its text. The app stores the daily verses unchanged; drawing drops the hizb sign and joins the pause marks to their word. Verses quoted inside adhkar have those two changes in the stored text.
